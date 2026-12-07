@@ -5,6 +5,7 @@ import {
     BrowserWindow,
     dialog,
     nativeTheme,
+    powerSaveBlocker,
     shell,
     type IpcMainInvokeEvent,
     type MessageBoxOptions,
@@ -12,7 +13,10 @@ import {
     type OpenDialogOptions,
 } from "electron";
 import {
+    BOOTH_LIMITS,
+    GAME_CHANNEL,
     LAUNCHER_CHANNEL,
+    type BoothSettings,
     type DefaultLaunchMode,
     type GameRuntimeState,
     type InstallReport,
@@ -32,7 +36,7 @@ import {
 } from "@narraleaf/player-launcher-protocol";
 import type { PlayerLaunchOptions, PlayerSaveHeader } from "@narraleaf/player-protocol";
 import { PLAYER_HOST_API_VERSION } from "@narraleaf/player-protocol";
-import { GameLibrary, toLauncherError, type InstalledGame, type InstallPrompts } from "./library";
+import { GameLibrary, gameStorageKey, toLauncherError, type InstalledGame, type InstallPrompts } from "./library";
 import { getPlayerPaths, type PlayerPaths } from "./paths";
 import { LibraryStateStore, SettingsStore } from "./state";
 import { SaveStoreRegistry, SaveStoreError, isBackupOfGame } from "./save-store";
@@ -40,6 +44,9 @@ import { GameContentServer } from "./game-server";
 import { HostApi, type GameContext } from "./host-api";
 import { ProgressStore } from "./progress-store";
 import { resolveGameSender } from "./game-sender";
+import { BoothSession } from "./booth-session";
+import { isValidBoothPin } from "./booth-pin";
+import { mergeBoothSettings } from "./booth-settings";
 import {
     checkSaveDirectory,
     planRelocation,
@@ -50,7 +57,7 @@ import {
     type DirectoryProblem,
     type RelocationPlan,
 } from "./save-location";
-import type { GameBootConfig, GameHostRequestPayload } from "../shared/game-boot";
+import type { BoothAction, BoothOverlayState, GameBootConfig, GameHostRequestPayload } from "../shared/game-boot";
 import { t, tn } from "./i18n";
 
 /**
@@ -89,6 +96,12 @@ export class AppController {
     private launcherWindow: BrowserWindow | null = null;
     private libraryNotifyTimer: NodeJS.Timeout | null = null;
     private quitting = false;
+    private booth: BoothSession | null = null;
+    /** True while the booth window is being replaced, so its `closed` event does not end the session. */
+    private boothRestarting = false;
+    private boothPowerBlockerId: number | null = null;
+    private boothCrashTimer: NodeJS.Timeout | null = null;
+    private boothHangTimer: NodeJS.Timeout | null = null;
 
     constructor(private readonly playerVersion: string) {
         this.paths = getPlayerPaths();
@@ -199,6 +212,10 @@ export class AppController {
     }
 
     focusLauncher(): void {
+        if (this.booth) {
+            this.focusBoothWindow();
+            return;
+        }
         const window = this.launcherWindow;
         if (!window || window.isDestroyed()) {
             return;
@@ -232,10 +249,16 @@ export class AppController {
             gamesDir: this.paths.gamesDir,
             portable: this.paths.portable,
             settings,
+            booth: {
+                settings: this.settingsStore.getBoothSettings(),
+                pinConfigured: this.settingsStore.hasBoothPin(),
+                active: this.booth !== null,
+                gameId: this.booth?.gameId ?? null,
+            },
             games,
             layout: this.currentLayout(),
             runningGameIds: [...this.running.keys()],
-            features: { revealInFileManager: true, dragAndDrop: true },
+            features: { revealInFileManager: true, dragAndDrop: true, boothMode: true },
         };
     }
 
@@ -289,6 +312,11 @@ export class AppController {
     }
 
     async installFromFiles(files: string[]): Promise<InstallReport[]> {
+        // A booth owns the screen and the password; installing from a dropped or associated file
+        // while it runs would only hide a launcher dialog behind the fullscreen game.
+        if (this.booth) {
+            return [];
+        }
         const unique = [...new Set(files.map(file => path.resolve(file)))];
         const reports: InstallReport[] = [];
         for (const file of unique) {
@@ -358,6 +386,9 @@ export class AppController {
     }
 
     async launchGame(request: LaunchRequest): Promise<Result<null>> {
+        if (this.booth) {
+            return failure("conflict", t("booth.errors.sessionRunning"));
+        }
         const game = this.library.get(request.gameId);
         if (!game) {
             return failure("not_found", t("errors.notInstalled"));
@@ -425,6 +456,140 @@ export class AppController {
         nativeTheme.themeSource = settings.theme;
         this.notifyLibraryChanged(true);
         return { ok: true, value: settings };
+    }
+
+    setBoothSettings(patch: unknown): Result<BoothSettings> {
+        if (this.booth) {
+            return failure("conflict", t("booth.errors.sessionRunning"));
+        }
+        const merged = mergeBoothSettings(this.settingsStore.getBoothSettings(), patch);
+        if (!merged) {
+            return failure("invalid_argument", t("booth.errors.settingsInvalid"));
+        }
+        return { ok: true, value: this.settingsStore.setBoothSettings(merged) };
+    }
+
+    setBoothPin(pin: string | null): Result<{ configured: boolean }> {
+        if (this.booth) {
+            return failure("conflict", t("booth.errors.sessionRunning"));
+        }
+        if (pin !== null && !isValidBoothPin(pin)) {
+            return failure(
+                "invalid_argument",
+                t("booth.errors.pinInvalid", {
+                    min: BOOTH_LIMITS.pinLength.min,
+                    max: BOOTH_LIMITS.pinLength.max,
+                }),
+            );
+        }
+        this.settingsStore.setBoothPin(pin);
+        this.notifyLibraryChanged(true);
+        return { ok: true, value: { configured: pin !== null } };
+    }
+
+    /**
+     * Starts a booth session for one game.
+     *
+     * Only one game runs at a time in booth mode: it owns the screen, and a stray window behind the
+     * fullscreen one would be unreachable without the password. The exit password is required
+     * before the session starts, so the operator cannot lock themselves out by accident.
+     */
+    startBooth(gameId: string): Result<null> {
+        const game = this.library.get(gameId);
+        if (!game) {
+            return failure("not_found", t("errors.notInstalled"));
+        }
+        if (game.manifest.hostApi > PLAYER_HOST_API_VERSION) {
+            return failure("unsupported", t("errors.newerPlayer"));
+        }
+        if (this.booth) {
+            return failure("conflict", t("booth.errors.sessionRunning"));
+        }
+        if (this.running.size > 0) {
+            return failure("conflict", t("booth.errors.gameRunning"));
+        }
+        if (!this.settingsStore.hasBoothPin()) {
+            return failure("invalid_argument", t("booth.errors.pinRequired"));
+        }
+        if (!this.saves.isAvailable()) {
+            return failure("io_error", t("errors.saveLocationUnavailable"));
+        }
+        const settings = this.settingsStore.getBoothSettings();
+        const state = this.libraryState.get(game.gameId);
+        const mode = this.effectiveLaunchModeFor(
+            game,
+            state.launchModeOverride ?? this.settingsStore.get().defaultLaunchMode,
+        );
+        const session = new BoothSession({
+            gameId,
+            settings,
+            verifyPin: pin => this.settingsStore.verifyBoothPin(pin),
+            publish: overlay => this.sendBoothOverlay(overlay),
+            setMuted: muted => this.setBoothAudioMuted(muted),
+            resetGame: () => this.resetBoothGame(),
+            exit: () => this.exitBooth(),
+            log: message => this.appendGameLog(gameId, message),
+        });
+        this.booth = session;
+        try {
+            this.openGameWindow(game, mode, undefined, session);
+        } catch (error) {
+            this.booth = null;
+            session.dispose();
+            return { ok: false, error: toLauncherError(error, t("launcher.errors.launchFailed")) };
+        }
+        session.start();
+        if (settings.keepScreenAwake) {
+            this.boothPowerBlockerId = powerSaveBlocker.start("prevent-display-sleep");
+        }
+        this.libraryState.recordLaunch(game.gameId, new Date().toISOString());
+        this.notifyLibraryChanged(true);
+        const launcher = this.launcherWindow;
+        if (launcher && !launcher.isDestroyed()) {
+            launcher.hide();
+        }
+        return { ok: true, value: null };
+    }
+
+    isBoothActive(): boolean {
+        return this.booth !== null;
+    }
+
+    /** Stops a quit while a booth session runs and opens the exit prompt instead. */
+    interceptQuit(): boolean {
+        if (!this.booth) {
+            return false;
+        }
+        this.booth.requestExit();
+        this.focusBoothWindow();
+        return true;
+    }
+
+    handleBoothReady(senderId: number): void {
+        const entry = this.boothEntryForSender(senderId);
+        if (!entry || !this.booth) {
+            return;
+        }
+        entry.window.webContents.send(GAME_CHANNEL.boothOverlay, this.booth.currentOverlay());
+    }
+
+    handleBoothActivity(senderId: number): void {
+        if (!this.boothEntryForSender(senderId)) {
+            return;
+        }
+        this.booth?.handleActivity();
+    }
+
+    handleBoothAction(senderId: number, payload: unknown): { ok: boolean } {
+        if (!this.booth || !this.boothEntryForSender(senderId)) {
+            return { ok: false };
+        }
+        const action = parseBoothAction(payload);
+        if (!action) {
+            return { ok: false };
+        }
+        this.booth.handleAction(action);
+        return { ok: true };
     }
 
     listSaves(gameId: string): Result<SaveSlotSummary[]> {
@@ -605,6 +770,7 @@ export class AppController {
             gameId: entry.gameId,
             capabilities: this.hostApi.capabilitiesFor(entry.game.manifest),
             launchOptions: entry.context.launchOptions,
+            booth: entry.context.booth,
         };
     }
 
@@ -650,6 +816,13 @@ export class AppController {
 
     quit(): void {
         this.quitting = true;
+        if (this.booth) {
+            this.booth.dispose();
+            this.booth = null;
+        }
+        this.stopBoothPowerBlocker();
+        this.clearBoothCrashTimer();
+        this.clearBoothHangTimer();
         for (const gameId of [...this.running.keys()]) {
             this.closeGameWindow(gameId);
         }
@@ -755,10 +928,7 @@ export class AppController {
     private describeGame(game: InstalledGame, settings: LauncherSettings): LibraryGame {
         const state = this.libraryState.get(game.gameId);
         const override = state.launchModeOverride ?? null;
-        let effective: DefaultLaunchMode = override ?? settings.defaultLaunchMode;
-        if (effective === "quickStart" && game.manifest.capabilities.quickStart !== true) {
-            effective = "start";
-        }
+        const effective = this.effectiveLaunchModeFor(game, state.launchModeOverride ?? settings.defaultLaunchMode);
         let saveCount = 0;
         let latestSaveAt: string | null = null;
         let latestSaveId: string | null = null;
@@ -830,8 +1000,22 @@ export class AppController {
         return { mode: "start" };
     }
 
-    private openGameWindow(game: InstalledGame, mode: LaunchMode, saveId?: string): void {
+    /** The default action for a game's tile, after the per-game override and the capability check. */
+    private effectiveLaunchModeFor(game: InstalledGame, requested: DefaultLaunchMode): DefaultLaunchMode {
+        if (requested === "quickStart" && game.manifest.capabilities.quickStart !== true) {
+            return "start";
+        }
+        return requested;
+    }
+
+    private openGameWindow(
+        game: InstalledGame,
+        mode: LaunchMode,
+        saveId?: string,
+        booth: BoothSession | null = null,
+    ): void {
         this.server.mount(game);
+        const boothActive = booth !== null;
         const launchOptions: PlayerLaunchOptions = {
             mode,
             ...(mode === "continue" && saveId ? { saveId } : {}),
@@ -842,6 +1026,9 @@ export class AppController {
             backgroundColor: "#000000",
             title: game.manifest.title,
             autoHideMenuBar: true,
+            // A booth is a kiosk: no title bar, no menu, no Escape back to a desktop. The password
+            // prompt in the page is the only way out.
+            ...(boothActive ? { fullscreen: true, kiosk: true } : {}),
             webPreferences: {
                 preload: path.join(__dirname, "../preload/game.js"),
                 contextIsolation: true,
@@ -849,15 +1036,22 @@ export class AppController {
                 sandbox: true,
                 webSecurity: true,
                 spellcheck: false,
+                ...(boothActive ? { devTools: false } : {}),
             },
         });
         window.setMenu(null);
+        if (boothActive) {
+            window.setMenuBarVisibility(false);
+            window.setFullScreen(true);
+            window.setKiosk(true);
+        }
         const context: GameContext = {
             gameId: game.gameId,
             manifest: game.manifest,
             installDir: game.installDir,
             launchOptions,
             window,
+            booth: boothActive,
             restart: () => this.restartGame(game.gameId),
         };
         const entry: RunningGame = {
@@ -871,7 +1065,10 @@ export class AppController {
         this.runningByWebContents.set(entry.webContentsId, entry);
 
         window.webContents.setWindowOpenHandler(details => {
-            openExternalIfAllowed(details.url);
+            // External links would leave the kiosk for a browser window a player could use.
+            if (!boothActive) {
+                openExternalIfAllowed(details.url);
+            }
             return { action: "deny" };
         });
         window.webContents.on("will-navigate", (event, url) => {
@@ -884,13 +1081,84 @@ export class AppController {
             }
             if (targetOrigin !== origin) {
                 event.preventDefault();
-                openExternalIfAllowed(url);
+                if (!boothActive) {
+                    openExternalIfAllowed(url);
+                }
             }
         });
         window.webContents.on("will-attach-webview", event => event.preventDefault());
+        if (boothActive) {
+            window.webContents.on("before-input-event", (event, input) => {
+                if (input.type !== "keyDown") {
+                    return;
+                }
+                const isExitChord = (input.control || input.meta)
+                    && input.shift
+                    && input.alt
+                    && (input.key.toLowerCase() === "q" || input.code === "KeyQ");
+                if (isExitChord) {
+                    event.preventDefault();
+                    booth.requestExit();
+                    this.focusBoothWindow();
+                }
+            });
+            // A game or its page can ask to leave fullscreen; the kiosk window goes back in.
+            window.on("leave-full-screen", () => {
+                if (this.booth === booth && !window.isDestroyed()) {
+                    window.setFullScreen(true);
+                }
+            });
+            // A hung renderer cannot draw the overlay, so an unresponsive window is reopened after
+            // a grace period. A page that starts answering again cancels the restart.
+            window.on("unresponsive", () => {
+                if (this.booth !== booth || this.quitting || this.boothHangTimer !== null) {
+                    return;
+                }
+                this.appendGameLog(game.gameId, "Game window stopped responding");
+                this.boothHangTimer = setTimeout(() => {
+                    this.boothHangTimer = null;
+                    if (this.booth !== booth || this.quitting) {
+                        return;
+                    }
+                    this.appendGameLog(game.gameId, "Still unresponsive; reopening the game");
+                    this.restartBoothWindow();
+                    if (this.booth !== booth) {
+                        return;
+                    }
+                    booth.onWindowRecreated();
+                    if (!booth.settings.restartOnCrash) {
+                        booth.requestExit();
+                    }
+                }, 10_000);
+            });
+            window.on("responsive", () => {
+                if (this.boothHangTimer === null) {
+                    return;
+                }
+                clearTimeout(this.boothHangTimer);
+                this.boothHangTimer = null;
+                this.appendGameLog(game.gameId, "Game window responded again");
+            });
+            // Alt+F4, Cmd+W and the game's own `window.close()` all arrive here.
+            window.on("close", event => {
+                if (this.quitting || this.booth !== booth) {
+                    return;
+                }
+                event.preventDefault();
+                booth.requestExit();
+                this.focusBoothWindow();
+            });
+        }
+        window.webContents.on("render-process-gone", (_event, details) => {
+            this.handleRenderProcessGone(entry, details.reason);
+        });
         window.once("ready-to-show", () => window.show());
         window.on("closed", () => {
+            const boothEnded = boothActive && this.booth === booth && !this.boothRestarting;
             this.finalizeRunning(entry);
+            if (boothEnded) {
+                this.handleBoothWindowClosed();
+            }
         });
         this.notifyGameState(game.gameId, true, window.webContents.id);
         void window.loadURL(this.server.urlFor(game));
@@ -901,11 +1169,231 @@ export class AppController {
         if (!entry) {
             return;
         }
+        if (this.booth?.gameId === gameId) {
+            this.restartBoothWindow();
+            this.booth.onWindowRecreated();
+            this.notifyLibraryChanged(true);
+            return;
+        }
         const game = entry.game;
         this.finalizeRunning(entry);
         entry.window.destroy();
         this.openGameWindow(game, "start");
         this.notifyLibraryChanged(true);
+    }
+
+    /**
+     * Replaces the booth game window. `clearData` is what an idle reset uses: the window is
+     * destroyed first so the game cannot write a last save after the wipe, then the configured
+     * data is removed and a fresh window opens against the same session.
+     */
+    private replaceBoothWindow(options: { clearData: boolean }): void {
+        const booth = this.booth;
+        if (!booth) {
+            return;
+        }
+        const entry = this.running.get(booth.gameId);
+        if (!entry) {
+            this.handleBoothWindowClosed();
+            return;
+        }
+        const game = entry.game;
+        this.boothRestarting = true;
+        try {
+            this.clearBoothCrashTimer();
+            this.clearBoothHangTimer();
+            this.finalizeRunning(entry);
+            entry.window.destroy();
+            if (options.clearData) {
+                this.clearBoothData(booth);
+            }
+            this.openGameWindow(game, "start", undefined, booth);
+        } catch (error) {
+            this.appendGameLog(booth.gameId, `Booth restart failed: ${describeError(error)}`);
+            this.boothRestarting = false;
+            this.exitBooth();
+            return;
+        }
+        this.boothRestarting = false;
+        this.notifyLibraryChanged(true);
+    }
+
+    private resetBoothGame(): void {
+        this.replaceBoothWindow({ clearData: true });
+    }
+
+    private restartBoothWindow(): void {
+        this.replaceBoothWindow({ clearData: false });
+    }
+
+    private clearBoothData(booth: BoothSession): void {
+        if (booth.settings.clearSaves) {
+            try {
+                this.saves.get(booth.gameId).clearAll();
+            } catch (error) {
+                this.appendGameLog(booth.gameId, `Clearing saves failed: ${describeError(error)}`);
+            }
+        }
+        if (booth.settings.clearProgress) {
+            const game = this.library.get(booth.gameId);
+            if (game) {
+                this.progress.clear(game.installDir);
+            }
+        }
+    }
+
+    /**
+     * A dead renderer cannot draw the exit prompt. The game is reopened; when crash restarts are
+     * turned off the prompt opens at once, so staff still need the password to take over.
+     */
+    private handleRenderProcessGone(entry: RunningGame, reason: string): void {
+        const booth = this.booth;
+        if (!booth || booth.gameId !== entry.gameId || this.quitting) {
+            return;
+        }
+        this.appendGameLog(entry.gameId, `Renderer stopped (${reason}); reopening the game`);
+        this.clearBoothHangTimer();
+        if (this.boothCrashTimer !== null) {
+            return;
+        }
+        this.boothCrashTimer = setTimeout(() => {
+            this.boothCrashTimer = null;
+            if (this.booth !== booth || this.quitting) {
+                return;
+            }
+            this.restartBoothWindow();
+            if (this.booth !== booth) {
+                return;
+            }
+            booth.onWindowRecreated();
+            if (!booth.settings.restartOnCrash) {
+                booth.requestExit();
+            }
+        }, 1_500);
+    }
+
+    private handleBoothWindowClosed(): void {
+        const booth = this.booth;
+        if (!booth) {
+            return;
+        }
+        this.booth = null;
+        booth.dispose();
+        this.stopBoothPowerBlocker();
+        this.clearBoothCrashTimer();
+        this.clearBoothHangTimer();
+        this.showLauncher();
+        this.notifyLibraryChanged(true);
+    }
+
+    private exitBooth(): void {
+        const booth = this.booth;
+        if (!booth) {
+            return;
+        }
+        // Cleared before the window is destroyed, so its `close` event is no longer intercepted.
+        this.booth = null;
+        booth.dispose();
+        this.stopBoothPowerBlocker();
+        this.clearBoothCrashTimer();
+        this.clearBoothHangTimer();
+        const entry = this.running.get(booth.gameId);
+        if (entry) {
+            this.finalizeRunning(entry);
+            entry.window.destroy();
+        }
+        this.showLauncher();
+        this.notifyLibraryChanged(true);
+    }
+
+    private showLauncher(): void {
+        const window = this.launcherWindow;
+        if (!window || window.isDestroyed()) {
+            this.createLauncherWindow();
+            return;
+        }
+        if (window.isMinimized()) {
+            window.restore();
+        }
+        window.show();
+        window.focus();
+    }
+
+    private focusBoothWindow(): void {
+        const booth = this.booth;
+        const entry = booth ? this.running.get(booth.gameId) : null;
+        if (!entry || entry.window.isDestroyed()) {
+            return;
+        }
+        if (entry.window.isMinimized()) {
+            entry.window.restore();
+        }
+        entry.window.show();
+        entry.window.focus();
+    }
+
+    private boothEntryForSender(senderId: number): RunningGame | null {
+        const booth = this.booth;
+        if (!booth) {
+            return null;
+        }
+        const entry = this.running.get(booth.gameId);
+        if (!entry || entry.webContentsId !== senderId || entry.window.isDestroyed()) {
+            return null;
+        }
+        return entry;
+    }
+
+    private sendBoothOverlay(state: BoothOverlayState): void {
+        const booth = this.booth;
+        if (!booth) {
+            return;
+        }
+        const entry = this.running.get(booth.gameId);
+        if (entry && !entry.window.isDestroyed()) {
+            entry.window.webContents.send(GAME_CHANNEL.boothOverlay, state);
+        }
+    }
+
+    private setBoothAudioMuted(muted: boolean): void {
+        const booth = this.booth;
+        if (!booth) {
+            return;
+        }
+        const entry = this.running.get(booth.gameId);
+        if (entry && !entry.window.isDestroyed()) {
+            entry.window.webContents.setAudioMuted(muted);
+        }
+    }
+
+    private stopBoothPowerBlocker(): void {
+        if (this.boothPowerBlockerId !== null) {
+            powerSaveBlocker.stop(this.boothPowerBlockerId);
+            this.boothPowerBlockerId = null;
+        }
+    }
+
+    private clearBoothCrashTimer(): void {
+        if (this.boothCrashTimer !== null) {
+            clearTimeout(this.boothCrashTimer);
+            this.boothCrashTimer = null;
+        }
+    }
+
+    private clearBoothHangTimer(): void {
+        if (this.boothHangTimer !== null) {
+            clearTimeout(this.boothHangTimer);
+            this.boothHangTimer = null;
+        }
+    }
+
+    private appendGameLog(gameId: string, message: string): void {
+        try {
+            const file = path.join(this.paths.logsDir, `${gameStorageKey(gameId)}.log`);
+            fs.appendFileSync(file, `${new Date().toISOString()} [booth] ${message}\n`, "utf-8");
+        } catch {
+            // Booth logging is best effort, like the game's own log.
+        }
     }
 
     private closeGameWindow(gameId: string): void {
@@ -1096,4 +1584,31 @@ function openExternalIfAllowed(url: string): void {
     if (isSafeExternalUrl(url)) {
         void shell.openExternal(url);
     }
+}
+
+/**
+ * The game page is external input, so its overlay actions are rebuilt here instead of trusted.
+ * Unknown fields are dropped and an unknown action is refused.
+ */
+function parseBoothAction(value: unknown): BoothAction | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return null;
+    }
+    const record = value as Record<string, unknown>;
+    switch (record.action) {
+        case "cancelIdle":
+        case "restartNow":
+        case "cancelExit":
+            return { action: record.action };
+        case "submitPin":
+            return typeof record.pin === "string"
+                ? { action: "submitPin", pin: record.pin }
+                : null;
+        default:
+            return null;
+    }
+}
+
+function describeError(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
 }

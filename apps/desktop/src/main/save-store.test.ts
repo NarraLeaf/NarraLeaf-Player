@@ -255,6 +255,34 @@ describe("save import validation", () => {
     });
 });
 
+describe("clearAll", () => {
+    it("deletes every slot and persistence value but leaves the file usable", () => {
+        const file = path.join(root, SaveStore.fileNameFor(gameId));
+        const store = new SaveStore(gameId, file, backupsDir, "0.0.0-test");
+        store.open();
+        for (const id of ["slot-1", "slot-2"]) {
+            store.write({
+                id,
+                savedGame: { meta: { lastSentence: "Hello" } },
+                capture: null,
+                metadata: null,
+                compatibility: undefined,
+                playtimeSeconds: undefined,
+            });
+        }
+        store.setPersistence("seen", true);
+        expect(store.clearAll()).toEqual({ slots: 2, persistence: 1 });
+        expect(store.summary().count).toBe(0);
+        expect(store.getAllPersistence()).toEqual({});
+        store.close();
+
+        const reopened = new SaveStore(gameId, file, backupsDir, "0.0.0-test");
+        reopened.open();
+        expect(reopened.listHeaders()).toEqual([]);
+        reopened.close();
+    });
+});
+
 describe("isBackupOfGame", () => {
     it("recognises a game's own backup", () => {
         writeSave("@a/b");

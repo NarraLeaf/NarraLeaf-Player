@@ -61,6 +61,7 @@ const context: GameContext = {
     installDir: "/tmp/nl/games/mewbaka__game/versions/1.0.0-test",
     launchOptions: { mode: "start" },
     window: null,
+    booth: false,
     restart: () => undefined,
 };
 
@@ -178,5 +179,15 @@ describe("Host API", () => {
         const { api } = makeApi();
         const response = await api.dispatch(context, "window.setFullscreen", { fullscreen: true });
         expect(response).toMatchObject({ ok: false, error: { code: "not_found" } });
+    });
+
+    it("keeps a booth window fullscreen when the game asks to leave", async () => {
+        const { api } = makeApi();
+        const response = await api.dispatch(
+            { ...context, booth: true },
+            "window.setFullscreen",
+            { fullscreen: false },
+        );
+        expect(response).toEqual({ ok: true, result: null });
     });
 });

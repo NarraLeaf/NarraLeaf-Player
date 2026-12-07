@@ -19,6 +19,9 @@ export const LAUNCHER_CHANNEL = {
     setGameLaunchMode: "launcher:setGameLaunchMode",
     setSettings: "launcher:setSettings",
     setLayout: "launcher:setLayout",
+    setBoothSettings: "launcher:setBoothSettings",
+    setBoothPin: "launcher:setBoothPin",
+    startBooth: "launcher:startBooth",
     chooseSaveLocation: "launcher:chooseSaveLocation",
     resetSaveLocation: "launcher:resetSaveLocation",
     revealSaveLocation: "launcher:revealSaveLocation",
@@ -39,6 +42,14 @@ export const LAUNCHER_CHANNEL = {
 export const GAME_CHANNEL = {
     boot: "game:boot",
     hostRequest: "game:hostRequest",
+    /** The game page's booth overlay is ready to receive its first state. */
+    boothReady: "game:boothReady",
+    /** Main sends the overlay the booth currently wants shown. */
+    boothOverlay: "game:boothOverlay",
+    /** The player interacted with the page; kept for idle timing and audio wake-up. */
+    boothActivity: "game:boothActivity",
+    /** The overlay's buttons and password field report here. */
+    boothAction: "game:boothAction",
 } as const;
 
 /** How the player asked a game to start. `continue` is a context-menu action only. */
@@ -60,6 +71,73 @@ export const DEFAULT_LAUNCHER_SETTINGS: LauncherSettings = {
     defaultLaunchMode: "start",
     theme: "system",
     liveTiles: true,
+};
+
+/**
+ * How a booth session handles sound.
+ *
+ * A booth often sits in a hall where unattended audio is noise, so it can start silent and turn on
+ * only once someone touches the machine, or stay silent for the whole session.
+ */
+export type BoothAudioSettings = {
+    /** Start a booth session muted; the first input turns sound on. */
+    muteUntilInput: boolean;
+    /** Mute after an idle reset; the next input turns sound on. */
+    muteAfterReset: boolean;
+    /** Keep the game silent for the whole booth session. Overrides the other two. */
+    alwaysMuted: boolean;
+};
+
+/**
+ * Settings for showcase ("booth") mode: a fullscreen game for a convention stand.
+ *
+ * The exit password is kept separately by the host and never appears in this object, so settings
+ * can travel through the launcher page without carrying a secret.
+ */
+export type BoothSettings = {
+    /** Seconds without input before the reset warning appears. 0 turns the idle reset off. */
+    idleTimeoutSeconds: number;
+    /** Seconds the warning counts down, during which the reset can be cancelled. */
+    warningSeconds: number;
+    /** An idle reset deletes save slots and persistence. */
+    clearSaves: boolean;
+    /** An idle reset deletes the title's story progress document. */
+    clearProgress: boolean;
+    /** Keeps the display awake while the booth runs. */
+    keepScreenAwake: boolean;
+    /** Reopens the game when its renderer process stops. */
+    restartOnCrash: boolean;
+    audio: BoothAudioSettings;
+};
+
+export const BOOTH_LIMITS = {
+    /** A manual value below half a minute is a mistake; 0 means off. */
+    idleTimeoutSeconds: { min: 30, max: 3600 },
+    warningSeconds: { min: 5, max: 120 },
+    pinLength: { min: 4, max: 32 },
+} as const;
+
+export const DEFAULT_BOOTH_SETTINGS: BoothSettings = {
+    idleTimeoutSeconds: 300,
+    warningSeconds: 30,
+    clearSaves: true,
+    clearProgress: false,
+    keepScreenAwake: true,
+    restartOnCrash: true,
+    audio: {
+        muteUntilInput: false,
+        muteAfterReset: true,
+        alwaysMuted: false,
+    },
+};
+
+/** What the launcher page may know about booth mode without learning the password. */
+export type BoothSnapshot = {
+    settings: BoothSettings;
+    /** An exit password is set. Booth mode cannot start without one. */
+    pinConfigured: boolean;
+    active: boolean;
+    gameId: string | null;
 };
 
 export type LauncherErrorCode =
@@ -169,6 +247,8 @@ export type LauncherFeatures = {
     revealInFileManager: boolean;
     /** Packages dropped on the window install, through `pathForFile` and `installPaths`. */
     dragAndDrop: boolean;
+    /** Hosts that can run a fullscreen, password-locked booth session. */
+    boothMode?: boolean;
 };
 
 export type LauncherSnapshot = {
@@ -181,6 +261,8 @@ export type LauncherSnapshot = {
     gamesDir: string;
     portable: boolean;
     settings: LauncherSettings;
+    /** Booth configuration and whether a session is running. Absent on hosts without booth mode. */
+    booth?: BoothSnapshot;
     games: LibraryGame[];
     /** Already normalized against `games`: every installed game appears exactly once. */
     layout: LibraryLayout;
@@ -258,6 +340,15 @@ export interface LauncherApi {
     launchGame(request: LaunchRequest): Promise<Result<null>>;
     setGameLaunchMode(gameId: string, mode: DefaultLaunchMode | null): Promise<Result<null>>;
     setSettings(patch: Partial<LauncherSettings>): Promise<Result<LauncherSettings>>;
+    /** Replaces booth options. The exit password is set separately through `setBoothPin`. */
+    setBoothSettings(patch: Partial<BoothSettings>): Promise<Result<BoothSettings>>;
+    /** Sets a new exit password, or removes it with null. Refused while a booth session runs. */
+    setBoothPin(pin: string | null): Promise<Result<{ configured: boolean }>>;
+    /**
+     * Starts a fullscreen booth session for one game. Requires an exit password. Refused while
+     * another game runs.
+     */
+    startBooth(gameId: string): Promise<Result<null>>;
     /** Replaces the tile arrangement. The host normalizes it and returns what it stored. */
     setLayout(layout: LibraryLayout): Promise<Result<LibraryLayout>>;
     /** Asks for a folder, then moves every save file there. Null when the player cancels. */

@@ -11,6 +11,7 @@ import {
     MousePointerClick,
     Play,
     Plus,
+    Presentation,
     Trash2,
 } from "lucide-react";
 import {
@@ -18,6 +19,7 @@ import {
     moveTile,
     resizeTile,
     TILE_SIZES,
+    type BoothSettings,
     type InstallReport,
     type LauncherSettings,
     type LauncherSnapshot,
@@ -36,6 +38,7 @@ import { AppShell, PRODUCT_MARK_SRC, Sidebar, type LauncherPage } from "./layout
 import { FullPage } from "./layout/MobileShell";
 import { isTouchPlatform, TouchLayoutContext } from "./layout/touch";
 import { LibraryPage } from "./pages/LibraryPage";
+import { BoothPage } from "./pages/BoothPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ContextMenu, type MenuEntry } from "./ui/ContextMenu";
 import { Button } from "./ui/controls";
@@ -261,6 +264,39 @@ export function App() {
         await refresh();
     };
 
+    const updateBoothSettings = async (patch: Partial<BoothSettings>): Promise<void> => {
+        const result = await api.setBoothSettings(patch);
+        if (!result.ok) {
+            notify("error", result.error.message);
+        }
+        await refresh();
+    };
+
+    const setBoothPin = async (pin: string | null): Promise<boolean> => {
+        const result = await api.setBoothPin(pin);
+        if (!result.ok) {
+            notify("error", result.error.message);
+        }
+        await refresh();
+        return result.ok;
+    };
+
+    const startBooth = async (game: LibraryGame): Promise<void> => {
+        if (snapshot?.booth && !snapshot.booth.pinConfigured) {
+            notify("info", t("settings.booth.pinRequiredHint"));
+            setPage("booth");
+            return;
+        }
+        try {
+            const result = await api.startBooth(game.gameId);
+            if (!result.ok) {
+                notify("error", result.error.message);
+            }
+        } catch {
+            notify("error", t("launcher.errors.launchFailed"));
+        }
+    };
+
     const setGameLaunchMode = async (gameId: string, mode: "start" | "quickStart" | null): Promise<void> => {
         const result = await api.setGameLaunchMode(gameId, mode);
         if (!result.ok) {
@@ -344,7 +380,23 @@ export function App() {
         game.effectiveLaunchMode === "quickStart" ? t("launcher.menu.quickStart") : t("launcher.menu.start");
 
     const touch = isTouchPlatform(snapshot.platform);
-    const settingsPage = <SettingsPage snapshot={snapshot} onUpdate={updateSettings} notify={notify} onChanged={() => void refresh()} />;
+    const settingsPage = (
+        <SettingsPage
+            snapshot={snapshot}
+            onUpdate={updateSettings}
+            notify={notify}
+            onChanged={() => void refresh()}
+        />
+    );
+    const boothPage = snapshot.features.boothMode === true && snapshot.booth ? (
+        <BoothPage
+            snapshot={snapshot}
+            booth={snapshot.booth}
+            onUpdate={updateBoothSettings}
+            onPin={setBoothPin}
+            notify={notify}
+        />
+    ) : null;
     const libraryPage = (
         <LibraryPage
             games={snapshot.games}
@@ -367,6 +419,7 @@ export function App() {
         launch,
         setGameLaunchMode,
         removeGame,
+        startBooth: game => void startBooth(game),
         openSaves: game => setDialog({ kind: "saves", gameId: game.gameId }),
         openInfo: game => setDialog({ kind: "info", gameId: game.gameId }),
         resize: (game, size) => void applyLayout(resizeTile(snapshot.layout, game.gameId, size)),
@@ -410,6 +463,7 @@ export function App() {
                         page={page}
                         onPage={setPage}
                         gameCount={snapshot.games.length}
+                        boothEnabled={snapshot.features.boothMode === true && snapshot.booth !== undefined}
                         recent={recent}
                         running={running}
                         onLaunch={game => void launch(game, game.effectiveLaunchMode)}
@@ -418,7 +472,7 @@ export function App() {
                     />
                 }
             >
-                {page === "library" ? libraryPage : settingsPage}
+                {page === "booth" ? (boothPage ?? libraryPage) : page === "settings" ? settingsPage : libraryPage}
             </AppShell>
             )}
 
@@ -493,6 +547,7 @@ function buildMenuEntries(
         launch: (game: LibraryGame, mode: LaunchMode) => Promise<void>;
         setGameLaunchMode: (gameId: string, mode: "start" | "quickStart" | null) => Promise<void>;
         removeGame: (game: LibraryGame) => Promise<void>;
+        startBooth: (game: LibraryGame) => void;
         openSaves: (game: LibraryGame) => void;
         openInfo: (game: LibraryGame) => void;
         resize: (game: LibraryGame, size: TileSize) => void;
@@ -609,6 +664,17 @@ function buildMenuEntries(
         { kind: "separator" },
         { kind: "item", label: t("launcher.menu.saves"), icon: <Archive className="h-4 w-4" />, onSelect: () => actions.openSaves(game) },
         { kind: "item", label: t("launcher.menu.info"), icon: <Info className="h-4 w-4" />, onSelect: () => actions.openInfo(game) },
+        ...(snapshot.features.boothMode === true
+            ? [{
+                  kind: "item" as const,
+                  label: t("settings.booth.menu"),
+                  icon: <Presentation className="h-4 w-4" />,
+                  hint: snapshot.booth && !snapshot.booth.pinConfigured
+                      ? t("settings.booth.pinRequiredHint")
+                      : undefined,
+                  onSelect: () => actions.startBooth(game),
+              }]
+            : []),
         { kind: "separator" },
         {
             kind: "item",

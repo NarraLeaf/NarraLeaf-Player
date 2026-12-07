@@ -270,6 +270,21 @@ export class SaveStore {
         return result.changes > 0;
     }
 
+    /**
+     * Removes every save slot and every persistence value, keeping the file and its identity.
+     *
+     * Booth mode calls this between players so the next one starts from a clean title screen. The
+     * file stays because the game window is about to reopen against the same registry entry.
+     */
+    clearAll(): { slots: number; persistence: number } {
+        const database = this.requireDatabase();
+        return database.transaction(() => {
+            const slots = database.prepare("DELETE FROM slots").run().changes;
+            const persistence = database.prepare("DELETE FROM persistence").run().changes;
+            return { slots, persistence };
+        })();
+    }
+
     getAllPersistence(): Record<string, unknown> {
         const database = this.requireDatabase();
         const rows = database.prepare("SELECT key, value_json FROM persistence").all() as {

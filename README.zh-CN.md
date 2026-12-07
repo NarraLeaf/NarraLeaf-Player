@@ -14,7 +14,7 @@
 
 Player 只运行编译后的游戏包（`.nlgame`），不读取 Studio 的可编辑工程包
 
-当前进度：P0 契约、P1 Studio 导出管线已完成；P2 桌面 MVP 的启动器、游戏库、游戏窗口、SQLite 存档与存档管理已落地。macOS 打包与 `.nlgame` 文件关联已在发布构建中验证；Windows 安装包与文件关联尚未验证。P3 Android 端（Android 8.0 / API 26 起）已有同一套启动器、每个游戏独立的 WebView origin、存档与导入导出；在 API 35 模拟器上验证过桌面导出的 `.nlsave` 导入后槽位与截图一致，Android 导出的文件桌面也能读回。
+当前进度：P0 契约、P1 Studio 导出管线已完成；P2 桌面 MVP 的启动器、游戏库、游戏窗口、SQLite 存档与存档管理已落地。macOS 打包与 `.nlgame` 文件关联已在发布构建中验证；Windows 安装包与文件关联尚未验证。桌面端另有面向漫展与社团活动的展台模式：全屏展台运行，退出需要密码；无操作时提前 30 秒预告并清除数据重开，可配置清理范围与声音策略。P3 Android 端（Android 8.0 / API 26 起）已有同一套启动器、每个游戏独立的 WebView origin、存档与导入导出；在 API 35 模拟器上验证过桌面导出的 `.nlsave` 导入后槽位与截图一致，Android 导出的文件桌面也能读回。
 
 ## 目录结构
 

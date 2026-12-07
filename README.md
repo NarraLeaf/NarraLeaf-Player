@@ -14,7 +14,7 @@
 
 NarraLeaf Player runs compiled game packages (`.nlgame`) only. It does not read the editable project packages that Studio works on.
 
-Current progress: P0 contracts and the P1 Studio export pipeline are complete. The P2 desktop MVP has the launcher, game library, game window, SQLite saves and save management. macOS packaging and `.nlgame` file association are verified in a release build; the Windows installer and file association are not yet verified. The P3 Android app (Android 8.0 / API 26 and later) runs the same launcher, each game in its own WebView origin, and saves with import and export; on an API 35 emulator a desktop-exported `.nlsave` imports with the same slots and captures, and an Android export reads back on the desktop.
+Current progress: P0 contracts and the P1 Studio export pipeline are complete. The P2 desktop MVP has the launcher, game library, game window, SQLite saves and save management. macOS packaging and `.nlgame` file association are verified in a release build; the Windows installer and file association are not yet verified. The desktop host also has a booth mode for convention stands: a fullscreen kiosk with a password-protected exit prompt, an idle reset announced 30 seconds ahead with optional save and progress clearing, and sound policies for unattended stands. The P3 Android app (Android 8.0 / API 26 and later) runs the same launcher, each game in its own WebView origin, and saves with import and export; on an API 35 emulator a desktop-exported `.nlsave` imports with the same slots and captures, and an Android export reads back on the desktop.
 
 ## Layout
 
