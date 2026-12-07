@@ -109,7 +109,12 @@ if (!hasSingleInstanceLock) {
             app.quit();
         }
     });
-    app.on("before-quit", () => {
+    app.on("before-quit", event => {
+        // A booth session answers quit with the password prompt instead of ending.
+        if (controller?.interceptQuit()) {
+            event.preventDefault();
+            return;
+        }
         controller?.quit();
     });
 }
@@ -137,6 +142,10 @@ function queuePackageFile(filePath: string): void {
 async function flushPendingPackages(): Promise<void> {
     const active = controller;
     if (!active || pendingPackageFiles.length === 0) {
+        return;
+    }
+    // A booth owns the screen; the import waits until the operator leaves the session.
+    if (active.isBoothActive()) {
         return;
     }
     if (!active.hasLauncherWindow()) {
@@ -220,6 +229,16 @@ function registerIpc(active: AppController): void {
     });
     ipcMain.handle(GAME_CHANNEL.hostRequest, (event, payload: unknown) =>
         active.handleHostRequest(event, payload as { method: string; params?: unknown }));
+    // Booth channels are keyed by the sending webContents, so only the session's own game page
+    // can report input or ask to leave.
+    ipcMain.on(GAME_CHANNEL.boothReady, (event: IpcMainEvent) => {
+        active.handleBoothReady(event.sender.id);
+    });
+    ipcMain.on(GAME_CHANNEL.boothActivity, (event: IpcMainEvent) => {
+        active.handleBoothActivity(event.sender.id);
+    });
+    ipcMain.handle(GAME_CHANNEL.boothAction, (event, action: unknown) =>
+        active.handleBoothAction(event.sender.id, action));
 
     ipcMain.handle(LAUNCHER_CHANNEL.snapshot, (event: IpcMainInvokeEvent) => {
         requireLauncher(active, event);
@@ -247,6 +266,12 @@ function registerIpc(active: AppController): void {
             active.setGameLaunchMode(requireString(gameId), parseLaunchModeOverride(mode))));
     ipcMain.handle(LAUNCHER_CHANNEL.setSettings,
         resultHandler(active, (event, patch: unknown) => active.setSettings(parseSettingsPatch(patch))));
+    ipcMain.handle(LAUNCHER_CHANNEL.setBoothSettings,
+        resultHandler(active, (event, patch: unknown) => active.setBoothSettings(patch)));
+    ipcMain.handle(LAUNCHER_CHANNEL.setBoothPin,
+        resultHandler(active, (event, pin: unknown) => active.setBoothPin(pin === null ? null : requireString(pin))));
+    ipcMain.handle(LAUNCHER_CHANNEL.startBooth,
+        resultHandler(active, (event, gameId: unknown) => active.startBooth(requireString(gameId))));
     ipcMain.handle(LAUNCHER_CHANNEL.setLayout,
         resultHandler(active, (event, layout: unknown) => active.setLayout(layout)));
     ipcMain.handle(LAUNCHER_CHANNEL.chooseSaveLocation,

@@ -2,11 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import {
     DEFAULT_LAUNCHER_SETTINGS,
+    type BoothSettings,
     type DefaultLaunchMode,
     type LauncherSettings,
     type LibraryLayout,
     type ThemePreference,
 } from "@narraleaf/player-launcher-protocol";
+import {
+    hashBoothPin,
+    normalizeBoothPinRecord,
+    verifyBoothPin,
+    type BoothPinRecord,
+} from "./booth-pin";
+import { normalizeBoothSettings } from "./booth-settings";
 
 /**
  * Small JSON documents written atomically.
@@ -54,11 +62,20 @@ export class SettingsStore {
      * a host flow of its own.
      */
     private savesDirectory: string | null;
+    private boothSettings: BoothSettings;
+    /**
+     * The booth exit password as a salted hash. It never leaves the host, so it is not part of
+     * `BoothSettings`, which the launcher page receives.
+     */
+    private boothPin: BoothPinRecord | null;
 
     constructor(private readonly file: string) {
         const raw = readJsonFile<unknown>(file, null);
         this.settings = normalizeSettings(raw);
         this.savesDirectory = normalizeSavesDirectory(raw);
+        const record = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+        this.boothSettings = normalizeBoothSettings(record.booth);
+        this.boothPin = normalizeBoothPinRecord(record.boothPin);
     }
 
     get(): LauncherSettings {
@@ -80,10 +97,38 @@ export class SettingsStore {
         this.save();
     }
 
+    getBoothSettings(): BoothSettings {
+        return {
+            ...this.boothSettings,
+            audio: { ...this.boothSettings.audio },
+        };
+    }
+
+    setBoothSettings(settings: BoothSettings): BoothSettings {
+        this.boothSettings = normalizeBoothSettings(settings);
+        this.save();
+        return this.getBoothSettings();
+    }
+
+    hasBoothPin(): boolean {
+        return this.boothPin !== null;
+    }
+
+    setBoothPin(pin: string | null): void {
+        this.boothPin = pin === null ? null : hashBoothPin(pin);
+        this.save();
+    }
+
+    verifyBoothPin(pin: string): boolean {
+        return verifyBoothPin(pin, this.boothPin);
+    }
+
     private save(): void {
         writeJsonFileAtomic(this.file, {
             ...this.settings,
             ...(this.savesDirectory ? { savesDirectory: this.savesDirectory } : {}),
+            booth: this.boothSettings,
+            ...(this.boothPin ? { boothPin: this.boothPin } : {}),
         });
     }
 }

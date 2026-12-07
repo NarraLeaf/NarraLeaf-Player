@@ -1,11 +1,11 @@
 import type { MouseEvent, ReactNode } from "react";
-import { LayoutGrid, Settings } from "lucide-react";
+import { LayoutGrid, Presentation, Settings } from "lucide-react";
 import type { LauncherPlatform, LibraryGame } from "@narraleaf/player-launcher-protocol";
 import { t } from "../i18n";
 import { cn } from "../ui/cn";
 import { GameArt } from "../components/GameArt";
 
-export type LauncherPage = "library" | "settings";
+export type LauncherPage = "library" | "booth" | "settings";
 
 export const PRODUCT_MARK_SRC = "./favicon.ico";
 
@@ -44,6 +44,8 @@ export function Sidebar(props: {
     page: LauncherPage;
     onPage: (page: LauncherPage) => void;
     gameCount: number;
+    /** Hosts that run showcase sessions get the booth tab; mobile hosts do not. */
+    boothEnabled: boolean;
     recent: LibraryGame[];
     running: ReadonlySet<string>;
     onLaunch: (game: LibraryGame) => void;
@@ -69,6 +71,15 @@ export function Sidebar(props: {
                     meta={props.gameCount > 0 ? String(props.gameCount) : undefined}
                     onClick={() => props.onPage("library")}
                 />
+
+                {props.boothEnabled ? (
+                    <NavItem
+                        active={props.page === "booth"}
+                        icon={<Presentation className="h-4 w-4" />}
+                        text={t("launcher.nav.booth")}
+                        onClick={() => props.onPage("booth")}
+                    />
+                ) : null}
 
                 {props.recent.length > 0 ? (
                     <div className="mt-3 hidden min-h-0 flex-col sm:flex">

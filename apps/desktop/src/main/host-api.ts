@@ -32,6 +32,8 @@ export type GameContext = {
     installDir: string;
     launchOptions: PlayerLaunchOptions;
     window: BrowserWindow | null;
+    /** Booth windows are always fullscreen; the game cannot leave it. */
+    booth: boolean;
     restart(): void;
 };
 
@@ -162,6 +164,11 @@ export class HostApi {
                 const { fullscreen } = requireObject(params);
                 if (typeof fullscreen !== "boolean") {
                     return fail("invalid_argument", "fullscreen must be a boolean");
+                }
+                // A booth session is always fullscreen, like the mobile hosts. Accepting the call
+                // but keeping the window as it is lets a game's display option run harmlessly.
+                if (context.booth && !fullscreen) {
+                    return ok(null);
                 }
                 const window = this.requireWindow(context);
                 window.setFullScreen(fullscreen);

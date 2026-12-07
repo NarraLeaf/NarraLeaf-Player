@@ -8,7 +8,9 @@
  * live tiles off, `?saves-missing` for a chosen save folder whose drive is unplugged.
  */
 import {
+    DEFAULT_BOOTH_SETTINGS,
     normalizeLayout,
+    type BoothSettings,
     type LauncherApi,
     type LauncherSettings,
     type LauncherSnapshot,
@@ -68,6 +70,11 @@ export function installMockLauncher(): void {
     let backEnabled = false;
     const backListeners = new Set<() => void>();
     let settings: LauncherSettings = { defaultLaunchMode: "start", theme: "system", liveTiles: !params.has("static") };
+    let boothSettings: BoothSettings = {
+        ...DEFAULT_BOOTH_SETTINGS,
+        audio: { ...DEFAULT_BOOTH_SETTINGS.audio },
+    };
+    let boothPin: string | null = null;
     let games: LibraryGame[] = params.has("empty") ? [] : [
         game({
             gameId: "@mewbaka/sable-hours",
@@ -163,13 +170,19 @@ export function installMockLauncher(): void {
         gamesDir: "/Users/demo/Library/Application Support/NarraLeaf Player/games",
         portable: params.has("portable"),
         settings,
+        booth: {
+            settings: boothSettings,
+            pinConfigured: boothPin !== null,
+            active: false,
+            gameId: null,
+        },
         games: games.map(item => ({
             ...item,
             effectiveLaunchMode: item.launchModeOverride ?? (item.capabilities.quickStart ? item.effectiveLaunchMode : "start"),
         })),
         layout: normalizeLayout(layout, hints()),
         runningGameIds: running,
-        features: { revealInFileManager: desktop, dragAndDrop: desktop },
+        features: { revealInFileManager: desktop, dragAndDrop: desktop, boothMode: desktop },
     });
     const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value });
     const emitLibrary = (): void => listeners.library.forEach(listener => listener());
@@ -196,6 +209,23 @@ export function installMockLauncher(): void {
         setSettings: patch => {
             settings = { ...settings, ...patch };
             return ok(settings);
+        },
+        setBoothSettings: patch => {
+            boothSettings = {
+                ...boothSettings,
+                ...patch,
+                audio: { ...boothSettings.audio, ...patch.audio },
+            };
+            return ok(boothSettings);
+        },
+        setBoothPin: pin => {
+            boothPin = pin;
+            return ok({ configured: pin !== null });
+        },
+        startBooth: gameId => {
+            running = [...new Set([...running, gameId])];
+            emitLibrary();
+            return ok(null);
         },
         setLayout: next => {
             layout = normalizeLayout(next, hints());

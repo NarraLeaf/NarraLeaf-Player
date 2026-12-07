@@ -67,6 +67,19 @@ describe("progress store", () => {
         });
     });
 
+    it("clears the document so the next read reports it missing", () => {
+        store.write(installDir, request);
+        expect(store.clear(installDir)).toBe(true);
+        expect(store.read(installDir)).toEqual({ outcome: "missing", document: null, error: null });
+    });
+
+    it("does not clear anything when the pack carries no key", async () => {
+        const otherDir = path.join(root, "other-game");
+        await mkdir(otherDir, { recursive: true });
+        await writeFile(path.join(otherDir, "pack.json"), JSON.stringify({}));
+        expect(store.clear(otherDir)).toBe(false);
+    });
+
     it("reports a missing file as missing, not as a failure", () => {
         expect(store.read(installDir)).toEqual({ outcome: "missing", document: null, error: null });
     });

@@ -13,13 +13,15 @@ import { cn } from "../ui/cn";
 import { MenuSheet } from "../ui/BottomSheet";
 import type { MenuEntry } from "../ui/ContextMenu";
 import { useTouchLayout } from "../layout/touch";
+import { Section, SettingRow } from "./settings-layout";
 
 /**
  * Launcher settings, drawn the way Studio's settings window draws a category: a page title over a
  * hairline, section names at the `section` level, and one row per setting with its name and a
  * one-line expectation on the left and a fixed-width control on the right.
  *
- * The phone layout draws Android's settings list instead (`TouchSettings`).
+ * The phone layout draws Android's settings list instead (`TouchSettings`). Booth mode is a page
+ * of its own (`BoothPage`), not a section here.
  */
 export function SettingsPage(props: {
     snapshot: LauncherSnapshot;
@@ -219,41 +221,6 @@ function SaveLocationRow(props: {
                 </Button>
             ) : null}
         </SettingRow>
-    );
-}
-
-function Section(props: { title: string; first?: boolean; children: ReactNode }) {
-    return (
-        <section>
-            <h2 className={cn("m-0 px-2 pb-1", props.first ? "pt-2" : "pt-5", TEXT.section)}>{props.title}</h2>
-            {props.children}
-        </section>
-    );
-}
-
-/** One setting: Studio's settings row, with its `w-56` control column. */
-function SettingRow(props: {
-    label: string;
-    description?: string;
-    /** Warnings under the description, one per line. */
-    note?: string | readonly string[] | undefined;
-    below?: ReactNode;
-    children: ReactNode;
-}) {
-    return (
-        <div className="rounded-md px-2 py-2 transition duration-200 hover:bg-fill-subtle">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex min-w-0 grow basis-64 flex-col gap-1">
-                    <span className="text-sm text-fg">{props.label}</span>
-                    {props.description ? <span className="text-xs text-fg-subtle">{props.description}</span> : null}
-                    {(typeof props.note === "string" ? [props.note] : props.note ?? []).map(line => (
-                        <span key={line} className="text-xs text-warning">{line}</span>
-                    ))}
-                </div>
-                <div className="ml-auto flex w-56 max-w-full flex-col items-end gap-1">{props.children}</div>
-            </div>
-            {props.below}
-        </div>
     );
 }
 

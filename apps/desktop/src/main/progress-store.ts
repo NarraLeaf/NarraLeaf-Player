@@ -127,6 +127,23 @@ export class ProgressStore {
             return { outcome: "failed", error: describe(error) };
         }
     }
+
+    /**
+     * Deletes the title's progress document. Booth mode uses it to hand the next player an
+     * untouched title. Returns false when this build carries no progress key or the file is gone.
+     */
+    clear(installDir: string): boolean {
+        const key = this.progressKeyFor(installDir);
+        if (!key) {
+            return false;
+        }
+        try {
+            fs.rmSync(this.fileFor(key), { force: true });
+            return true;
+        } catch {
+            return false;
+        }
+    }
 }
 
 function describe(error: unknown): string {
