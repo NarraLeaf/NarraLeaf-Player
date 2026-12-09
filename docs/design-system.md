@@ -85,6 +85,12 @@ Studio 把亮色块限定在 `.nl-studio` 下，因为同一份 stylesheet 也�
 - 动效：小交互 `duration-150`，浮层 200ms（`animate-fade-in` / `animate-scale-in`）。`prefers-reduced-motion` 下压到 0.01ms。
 - 媒体例外：封面、遮罩、模态背板、封面上的状态角标保留硬编码深色，不跟随主题。
 
+### 游戏内展台 overlay
+
+展台 overlay（退出密码、空闲倒计时、清理进度、静音提示）注入游戏页面的 closed shadow root，拿不到启动器的 CSS 变量，因此 `apps/desktop/src/preload/game.ts` 的 `OVERLAY_CSS` 直接写与 §2 表格相等的字面值：面板 `#22242a`（`surface-overlay`，平涂）、文字 `#eef1f5` / `#9aa3ae` / `#6b7480`、白色 10% / 20% 的边框与 5% / 10% 的填充、主色 `#40a8c4`、警示 `#ccaa5c`、危险 `#da6958`。圆角用浮层 8px、控件 6px，控件高度 36px，字号只用 16 / 14 / 12 / 11。
+
+overlay 常暗，叠在游戏画面上，不跟随启动器的亮暗主题：这是已登记的主题例外。倒计时数字保留 48px，作为展台 overlay 的主信息展示例外；除此之外 overlay 不另立字号。
+
 ## 6. 文案与 i18n
 
 文案规则以 Studio 的 `docs/help-system.md` 为准：
