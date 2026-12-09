@@ -19,6 +19,8 @@
 
 Studio 把亮色块限定在 `.nl-studio` 下，因为同一份 stylesheet 也打进游戏运行时，而游戏必须保持作者设定的外观。Player 的启动器文档不加载游戏代码，因此亮色块直接作用于 `:root`。
 
+Android 原生资源拿不到 CSS 变量，accent 是受控重复：`apps/android/app/src/main/res/values/themes.xml` 的亮色 `android:colorAccent`（`#2D768A`，对应 `--nl-primary-ink`）、`values-night/themes.xml` 的暗色 `android:colorAccent`（`#40A8C4`，对应 `--nl-primary`）与 `values/colors.xml` 的 `launcher_icon_leaf`（`#40A8C4`）。修改 accent token 时必须同步这几处，不要只改一处。
+
 ## 2. 颜色 token
 
 语义 token 与 Studio 完全一致，值定义在 `packages/launcher-ui/src/styles.css`。
