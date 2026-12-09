@@ -122,7 +122,7 @@ export function BoothPage(props: {
 
                 <div
                     className={cn(
-                        "relative overflow-hidden rounded-lg border px-5 py-4",
+                        "relative overflow-hidden rounded-md border px-5 py-4",
                         active ? "border-success/25 bg-success/[0.04]" : "border-edge bg-surface-raised",
                     )}
                 >

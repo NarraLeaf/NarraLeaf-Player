@@ -414,7 +414,7 @@ export function LibraryPage(props: {
                     onClick={props.onImport}
                     disabled={props.installing}
                     className={cn(
-                        "fixed bottom-[calc(1rem+var(--nl-inset-bottom))] right-4 z-30 flex h-14 cursor-default items-center gap-2 rounded-2xl bg-primary px-5",
+                        "fixed bottom-[calc(1rem+var(--nl-inset-bottom))] right-4 z-30 flex h-14 cursor-default items-center gap-2 rounded-full bg-primary px-5",
                         "text-sm font-medium text-on-primary shadow-lg shadow-black/30 transition active:brightness-110 disabled:opacity-60",
                     )}
                 >
