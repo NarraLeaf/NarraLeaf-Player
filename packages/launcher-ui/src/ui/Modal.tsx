@@ -147,7 +147,7 @@ function DesktopModal(props: {
                         <X className="h-5 w-5 text-fg-muted" strokeWidth={2} />
                     </button>
                 </div>
-                <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-4 text-fg", props.bodyClassName)}>
+                <div className={cn("nl-scroll-lane min-h-0 flex-1 overflow-y-auto px-6 py-4 text-fg", props.bodyClassName)}>
                     {props.children}
                 </div>
                 {props.footer ? (

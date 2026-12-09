@@ -87,7 +87,7 @@ export function FullPage(props: {
             className="fixed inset-0 z-50 flex animate-page-in flex-col bg-surface pt-[var(--nl-inset-top)] text-fg outline-none"
         >
             <AppBar leading={<BackButton onClick={onClose} />} title={props.title} actions={props.actions} className="border-b border-edge-subtle" />
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="nl-scroll-lane min-h-0 flex-1 overflow-y-auto">
                 <div className={props.bodyClassName}>{props.children}</div>
                 {/* Scrolls clear of the gesture bar the page is drawn under. */}
                 <div className="h-[var(--nl-inset-bottom)]" aria-hidden />

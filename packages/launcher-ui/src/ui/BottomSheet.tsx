@@ -76,7 +76,7 @@ export function BottomSheet(props: { label: string; onClose: () => void; childre
                 >
                     <span className="h-1 w-9 rounded-full bg-fill-strong" aria-hidden />
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto pb-2">{props.children}</div>
+                <div className="nl-scroll-lane min-h-0 flex-1 overflow-y-auto pb-2">{props.children}</div>
             </div>
         </div>,
         document.body,

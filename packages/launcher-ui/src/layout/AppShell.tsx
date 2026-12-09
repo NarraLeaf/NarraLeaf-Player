@@ -84,7 +84,7 @@ export function Sidebar(props: {
                 {props.recent.length > 0 ? (
                     <div className="mt-3 hidden min-h-0 flex-col sm:flex">
                         <div className="px-3 pb-1 text-2xs text-fg-subtle">{t("launcher.nav.recent")}</div>
-                        <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
+                        <div className="nl-scroll-lane flex min-h-0 flex-col gap-0.5 overflow-y-auto">
                             {props.recent.map(game => (
                                 <button
                                     key={game.gameId}

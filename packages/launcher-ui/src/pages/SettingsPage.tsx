@@ -37,7 +37,7 @@ export function SettingsPage(props: {
     }
 
     return (
-        <div className="h-full overflow-y-auto">
+        <div className="nl-scroll-lane h-full overflow-y-auto">
             <div className="mx-auto max-w-3xl px-6 pb-10 pt-4">
                 <div className="mb-2 border-b border-edge px-2 pb-2">
                     <h1 className={cn("m-0", TEXT.title)}>{t("settings.title")}</h1>
