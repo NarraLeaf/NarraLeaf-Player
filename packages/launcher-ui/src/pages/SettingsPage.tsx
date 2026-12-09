@@ -97,7 +97,7 @@ export function SettingsPage(props: {
                         label={t("settings.dataLocation")}
                         description={t("settings.dataLocationHelp")}
                         hint={snapshot.portable ? t("settings.portableNote") : undefined}
-                        below={<code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-muted">{snapshot.dataDir}</code>}
+                        below={<code className="nl-selectable-text mt-2 line-clamp-2 break-words font-mono text-xs text-fg-muted" data-tip={snapshot.dataDir}>{snapshot.dataDir}</code>}
                     >
                         {snapshot.features.revealInFileManager ? (
                             <Button
@@ -180,7 +180,7 @@ function SaveLocationRow(props: {
                 // Says why the buttons below are disabled.
                 ...(running ? [t("errors.saveLocationGameRunning")] : []),
             ]}
-            below={<code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-muted">{location.path}</code>}
+            below={<code className="nl-selectable-text mt-2 line-clamp-2 break-words font-mono text-xs text-fg-muted" data-tip={location.path}>{location.path}</code>}
         >
             <Button
                 size="md"
@@ -292,7 +292,7 @@ function TouchSettings(props: {
                     <div className="text-base text-fg">{t("settings.dataLocation")}</div>
                     <div className="mt-0.5 text-sm text-fg-muted">{t("settings.dataLocationHelp")}</div>
                     {snapshot.portable ? <div className="mt-0.5 text-sm text-fg-muted">{t("settings.portableNote")}</div> : null}
-                    <code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-subtle">{snapshot.dataDir}</code>
+                    <code className="nl-selectable-text mt-2 line-clamp-2 break-words font-mono text-xs text-fg-subtle" data-tip={snapshot.dataDir}>{snapshot.dataDir}</code>
                     {snapshot.features.revealInFileManager ? (
                         <Button
                             className="mt-3"
