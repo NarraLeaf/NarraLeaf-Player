@@ -340,7 +340,7 @@ function TouchSettings(props: {
 function TouchSection(props: { title: string; children: ReactNode }) {
     return (
         <section className="border-b border-edge-subtle py-2 last:border-b-0">
-            <h2 className="m-0 px-4 pb-1 pt-3 text-sm font-medium text-primary">{props.title}</h2>
+            <h2 className={cn("m-0 px-4 pb-1 pt-3", TEXT.section)}>{props.title}</h2>
             {props.children}
         </section>
     );
