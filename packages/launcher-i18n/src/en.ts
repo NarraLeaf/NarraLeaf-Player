@@ -350,6 +350,8 @@ export const en = {
             passwordSetAction: "Set password…",
             passwordChangeAction: "Change…",
             passwordRemove: "Remove",
+            passwordRemoveDialogTitle: "Remove exit password",
+            passwordRemoveDialogHelp: "Booth mode cannot start until a new exit password is set.",
             passwordDialogTitle: "Booth password",
             passwordDialogHelp: "4 to 32 characters. Keep it away from players.",
             passwordField: "Password",

@@ -41,6 +41,7 @@ export function BoothPage(props: {
     const settings = booth.settings;
     const games = snapshot.games;
     const [pinDialog, setPinDialog] = useState(false);
+    const [removeDialog, setRemoveDialog] = useState(false);
     const [gameId, setGameId] = useState(() => games[0]?.gameId ?? "");
     const selectedGameId = games.some(game => game.gameId === gameId) ? gameId : games[0]?.gameId ?? "";
     const active = booth.active;
@@ -237,11 +238,7 @@ export function BoothPage(props: {
                                     variant="ghost"
                                     className="shrink-0 text-danger hover:bg-danger/10 hover:text-danger"
                                     disabled={locked}
-                                    onClick={async () => {
-                                        if (await props.onPin(null)) {
-                                            props.notify("success", t("settings.booth.passwordRemoved"));
-                                        }
-                                    }}
+                                    onClick={() => setRemoveDialog(true)}
                                 >
                                     {t("settings.booth.passwordRemove")}
                                 </Button>
@@ -386,12 +383,56 @@ export function BoothPage(props: {
                     onSave={pin => props.onPin(pin)}
                 />
             ) : null}
+
+            {removeDialog ? (
+                <BoothRemoveDialog
+                    notify={props.notify}
+                    onClose={() => setRemoveDialog(false)}
+                    onRemove={() => props.onPin(null)}
+                />
+            ) : null}
         </div>
     );
 }
 
-function BoothPinDialog(props: {
+/** Removing the exit password is destructive to the booth's guard, so it asks first. */
+function BoothRemoveDialog(props: {
     onClose: () => void;
+    onRemove: () => Promise<boolean>;
+    notify: (kind: "info" | "success" | "error", message: string) => void;
+}) {
+    const [busy, setBusy] = useState(false);
+
+    const remove = async (): Promise<void> => {
+        setBusy(true);
+        const removed = await props.onRemove();
+        setBusy(false);
+        if (removed) {
+            props.notify("success", t("settings.booth.passwordRemoved"));
+            props.onClose();
+        }
+    };
+
+    return (
+        <Modal
+            title={t("settings.booth.passwordRemoveDialogTitle")}
+            onClose={props.onClose}
+            size="sm"
+            footer={
+                <>
+                    <Button disabled={busy} onClick={props.onClose}>{t("common.cancel")}</Button>
+                    <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+                        {t("settings.booth.passwordRemove")}
+                    </Button>
+                </>
+            }
+        >
+            <p className="m-0 text-sm text-fg-muted">{t("settings.booth.passwordRemoveDialogHelp")}</p>
+        </Modal>
+    );
+}
+
+function BoothPinDialog(props: {    onClose: () => void;
     onSave: (pin: string) => Promise<boolean>;
     notify: (kind: "info" | "success" | "error", message: string) => void;
 }) {

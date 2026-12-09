@@ -324,6 +324,8 @@ export const ja = {
             passwordSetAction: "パスワードを設定…",
             passwordChangeAction: "変更…",
             passwordRemove: "削除",
+            passwordRemoveDialogTitle: "終了パスワードを削除",
+            passwordRemoveDialogHelp: "削除すると、設定し直すまで展示モードを開始できない",
             passwordDialogTitle: "展示モードのパスワード",
             passwordDialogHelp: "4 から 32 文字。プレイヤーに知られないようにする",
             passwordField: "パスワード",

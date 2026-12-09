@@ -324,6 +324,8 @@ export const zh = {
             passwordSetAction: "设置密码…",
             passwordChangeAction: "修改…",
             passwordRemove: "删除",
+            passwordRemoveDialogTitle: "删除展台密码",
+            passwordRemoveDialogHelp: "删除后需要重新设置密码才能开始展台模式",
             passwordDialogTitle: "展台密码",
             passwordDialogHelp: "4 到 32 个字符，请勿告知玩家",
             passwordField: "密码",
