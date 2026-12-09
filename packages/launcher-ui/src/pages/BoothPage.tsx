@@ -65,24 +65,25 @@ export function BoothPage(props: {
     };
     const warningLabel = (seconds: number): string => t("settings.booth.warningSeconds", { count: seconds });
 
-    const chips: string[] = [];
+    const summaryParts: string[] = [];
     if (settings.idleTimeoutSeconds <= 0) {
-        chips.push(t("settings.booth.summaryNoReset"));
+        summaryParts.push(t("settings.booth.summaryNoReset"));
     } else {
-        chips.push(t("settings.booth.summaryIdle", { timeout: idleLabel(settings.idleTimeoutSeconds) }));
-        chips.push(t("settings.booth.summaryWarning", { warning: warningLabel(settings.warningSeconds) }));
+        summaryParts.push(t("settings.booth.summaryIdle", { timeout: idleLabel(settings.idleTimeoutSeconds) }));
+        summaryParts.push(t("settings.booth.summaryWarning", { warning: warningLabel(settings.warningSeconds) }));
     }
     if (settings.clearSaves) {
-        chips.push(t("settings.booth.summaryClearSaves"));
+        summaryParts.push(t("settings.booth.summaryClearSaves"));
     }
     if (settings.clearProgress) {
-        chips.push(t("settings.booth.summaryClearProgress"));
+        summaryParts.push(t("settings.booth.summaryClearProgress"));
     }
     if (settings.audio.alwaysMuted) {
-        chips.push(t("settings.booth.alwaysMuted"));
+        summaryParts.push(t("settings.booth.summaryAlwaysMuted"));
     } else if (settings.audio.muteUntilInput) {
-        chips.push(t("settings.booth.summaryMuted"));
+        summaryParts.push(t("settings.booth.summaryMuted"));
     }
+    const summary = summaryParts.join(t("settings.booth.summarySeparator"));
 
     const startBooth = async (): Promise<void> => {
         if (!selectedGameId) {
@@ -143,19 +144,11 @@ export function BoothPage(props: {
                         </div>
 
                         <div className="min-w-0 flex-1 basis-60">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-base font-semibold text-fg">
-                                    {active
-                                        ? t("settings.booth.stateRunning")
-                                        : t("settings.booth.stateReady")}
-                                </span>
-                                <Badge tone={booth.pinConfigured ? "success" : "warning"}>
-                                    <KeyRound className="h-3 w-3" aria-hidden />
-                                    {booth.pinConfigured
-                                        ? t("settings.booth.passwordSet")
-                                        : t("settings.booth.passwordUnset")}
-                                </Badge>
-                            </div>
+                            <span className="text-base font-semibold text-fg">
+                                {active
+                                    ? t("settings.booth.stateRunning")
+                                    : t("settings.booth.stateReady")}
+                            </span>
                             <p className="m-0 mt-1 text-xs leading-relaxed text-fg-muted">
                                 {active
                                     ? activeGame
@@ -163,16 +156,7 @@ export function BoothPage(props: {
                                         : t("settings.booth.stateRunning")
                                     : t("settings.booth.startHelp", { chord })}
                             </p>
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                                {chips.map(chip => (
-                                    <span
-                                        key={chip}
-                                        className="rounded-md border border-edge bg-fill-subtle px-1.5 py-0.5 text-2xs text-fg-muted"
-                                    >
-                                        {chip}
-                                    </span>
-                                ))}
-                            </div>
+                            <p className={cn("m-0 mt-2 leading-relaxed", TEXT.meta)}>{summary}</p>
                         </div>
 
                         <div className="flex w-56 max-w-full shrink-0 flex-col gap-2">
@@ -214,16 +198,6 @@ export function BoothPage(props: {
                             )}
                         </div>
                     </div>
-
-                    {!active && !booth.pinConfigured ? (
-                        <div className="relative mt-3 flex flex-wrap items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                            <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden />
-                            <span className="min-w-0 flex-1">{t("settings.booth.pinRequiredHint")}</span>
-                            <Button size="sm" variant="secondary" onClick={() => setPinDialog(true)}>
-                                {t("settings.booth.passwordSetAction")}
-                            </Button>
-                        </div>
-                    ) : null}
 
                     {otherRunning ? (
                         <div className="relative mt-3 flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">

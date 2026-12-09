@@ -375,6 +375,8 @@ export const ja = {
             summaryClearSaves: "セーブを消去",
             summaryClearProgress: "進行状況を消去",
             summaryMuted: "起動時は消音",
+            summaryAlwaysMuted: "常に消音",
+            summarySeparator: "、",
         },
     },
 

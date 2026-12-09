@@ -375,6 +375,8 @@ export const zh = {
             summaryClearSaves: "清除存档",
             summaryClearProgress: "清除进度",
             summaryMuted: "启动静音",
+            summaryAlwaysMuted: "始终静音",
+            summarySeparator: "，",
         },
     },
 
