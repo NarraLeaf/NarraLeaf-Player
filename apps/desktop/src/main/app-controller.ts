@@ -348,7 +348,8 @@ export class AppController {
                 t("launcher.dialog.remove.deleteSaves"),
                 t("common.cancel"),
             ],
-            defaultId: 0,
+            // Enter is not the way to remove a game: the safe answer is the default.
+            defaultId: 2,
             cancelId: 2,
             noLink: true,
         });
