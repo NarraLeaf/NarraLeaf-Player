@@ -45,7 +45,7 @@ export function Button({ variant = "secondary", size = "md", fullWidth, classNam
         <button
             type={type ?? "button"}
             className={cn(
-                "inline-flex cursor-default items-center justify-center gap-2 rounded-md font-medium",
+                "nl-focus-ring inline-flex cursor-default items-center justify-center gap-2 rounded-md font-medium",
                 "transition-all duration-150 ease-out focus:outline-none",
                 "disabled:cursor-not-allowed disabled:opacity-50",
                 BUTTON_VARIANT_CLASS[variant],
@@ -70,7 +70,7 @@ export function IconButton({
         <button
             type={type ?? "button"}
             className={cn(
-                "grid shrink-0 cursor-default place-items-center rounded-md",
+                "nl-focus-ring grid shrink-0 cursor-default place-items-center rounded-md",
                 "transition-all duration-150 ease-out focus:outline-none",
                 "disabled:cursor-not-allowed disabled:opacity-50",
                 BUTTON_VARIANT_CLASS[variant],
@@ -232,7 +232,7 @@ export function Switch(props: { checked: boolean; onChange: (checked: boolean) =
             disabled={props.disabled}
             onClick={() => props.onChange(!props.checked)}
             className={cn(
-                "relative inline-flex h-7 w-12 shrink-0 cursor-default items-center rounded-full border-2 transition-colors duration-150",
+                "nl-focus-ring relative inline-flex h-7 w-12 shrink-0 cursor-default items-center rounded-full border-2 transition-colors duration-150",
                 "disabled:cursor-not-allowed disabled:opacity-50",
                 props.checked ? "border-transparent bg-primary" : "border-edge-strong bg-fill",
             )}
