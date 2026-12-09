@@ -28,6 +28,7 @@ jobs:
       # `typecheck` builds every workspace first, so this also proves the full build.
       - run: yarn typecheck
       - run: yarn test
+      - run: yarn style:ratchet
 
   package:
     name: Package desktop (${{ matrix.os }})
