@@ -239,7 +239,7 @@ export const zh = {
         },
         muted: "操作后开启声音",
         errors: {
-            pinRequired: "请先在设置里设置展台密码",
+            pinRequired: "开始展台模式前，请先在展台模式页设置退出密码",
             pinInvalid: "密码长度需为 {min} 到 {max} 个字符",
             settingsInvalid: "展台设置无效",
             sessionRunning: "展台模式正在运行，退出后才能修改这些设置",
@@ -325,7 +325,7 @@ export const zh = {
             passwordChangeAction: "修改…",
             passwordRemove: "删除",
             passwordDialogTitle: "展台密码",
-            passwordDialogHelp: "4 到 32 个字符，不要让玩家知道",
+            passwordDialogHelp: "4 到 32 个字符，请勿告知玩家",
             passwordField: "密码",
             passwordConfirm: "再次输入密码",
             passwordMismatch: "两次输入的密码不一致",

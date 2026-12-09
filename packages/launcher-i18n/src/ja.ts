@@ -239,7 +239,7 @@ export const ja = {
         },
         muted: "操作するまで音声はオフ",
         errors: {
-            pinRequired: "展示モードを始める前に設定でパスワードを設定する",
+            pinRequired: "展示モードを始める前に、展示モードのページで終了パスワードを設定する",
             pinInvalid: "パスワードは {min} から {max} 文字にする",
             settingsInvalid: "展示モードの設定が不正",
             sessionRunning: "展示モードの実行中は設定を変更できない",

@@ -262,7 +262,7 @@ export const en = {
         },
         muted: "Sound turns on at the next input.",
         errors: {
-            pinRequired: "Set an exit password in Settings before starting booth mode.",
+            pinRequired: "Set an exit password on the Booth mode page before starting booth mode.",
             pinInvalid: "The password must be {min} to {max} characters.",
             settingsInvalid: "That booth setting is not valid.",
             sessionRunning: "Booth mode is running. Leave it before changing these settings.",
