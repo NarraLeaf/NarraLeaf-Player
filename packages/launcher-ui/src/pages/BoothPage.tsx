@@ -2,12 +2,9 @@ import { useState } from "react";
 import {
     KeyRound,
     Lock,
-    MonitorCog,
     Play,
     Presentation,
-    TimerReset,
     TriangleAlert,
-    Volume2,
 } from "lucide-react";
 import {
     BOOTH_LIMITS,
@@ -127,10 +124,6 @@ export function BoothPage(props: {
                         active ? "border-success/25 bg-success/[0.04]" : "border-edge bg-surface-raised",
                     )}
                 >
-                    <div
-                        aria-hidden
-                        className="pointer-events-none absolute -right-24 -top-28 h-64 w-64 rounded-full bg-primary/10 blur-3xl"
-                    />
                     <div className="relative flex flex-wrap items-start gap-4">
                         <div
                             className={cn(
@@ -215,7 +208,7 @@ export function BoothPage(props: {
                     </div>
                 ) : null}
 
-                <Section className="pt-2" title={t("settings.booth.groupAccess")} icon={<KeyRound className="h-4 w-4" />}>
+                <Section className="pt-2" title={t("settings.booth.groupAccess")}>
                     <SettingRow
                         label={t("settings.booth.password")}
                         labelAddon={
@@ -268,7 +261,7 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.idleReset")} icon={<TimerReset className="h-4 w-4" />}>
+                <Section title={t("settings.booth.idleReset")}>
                     <SettingRow
                         label={t("settings.booth.idleTimeout")}
                         description={t("settings.booth.idleResetHelp")}
@@ -327,7 +320,7 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.sound")} icon={<Volume2 className="h-4 w-4" />}>
+                <Section title={t("settings.booth.sound")}>
                     <SettingRow
                         label={t("settings.booth.muteUntilInput")}
                         description={t("settings.booth.muteUntilInputHelp")}
@@ -362,7 +355,7 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.groupSystem")} icon={<MonitorCog className="h-4 w-4" />}>
+                <Section title={t("settings.booth.groupSystem")}>
                     <SettingRow
                         label={t("settings.booth.keepScreenAwake")}
                         description={t("settings.booth.keepScreenAwakeHelp")}
