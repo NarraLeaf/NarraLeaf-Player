@@ -74,6 +74,22 @@ Studio 把亮色块限定在 `.nl-studio` 下，因为同一份 stylesheet 也�
 
 同一行控件传同一个 `size`，不要再手钉高度。
 
+### 移动端触控布局
+
+手机布局按触控目标排，下面是已登记的刻度例外；桌面布局仍用上面的 28/36/40 与 §5 的 14px item，不随这些值放宽：
+
+| 场景 | 值 |
+|---|---|
+| AppBar 高度 | 56px |
+| AppBar 标题 | 18px medium |
+| AppBarButton | 48px 正方形 |
+| BottomSheet 返回行、菜单行 | 48px 行高，16px 文字 |
+| TouchRow（手机设置项） | 56px 行高，16px 标签 |
+| 手机导入 FAB | 56px |
+
+这些值只属于手机布局。桌面页面、菜单与模态继续使用控件刻度（28/36/40）和 page 密度的 item，不用触控值反推桌面尺寸。
+
+
 ## 5. 文字层级与交互态
 
 采用 Studio 的 page 密度（`TEXT`）：title 16px semibold，section 14px semibold，item 14px，label 12px `fg-muted`，meta 12px `fg-subtle`；最小字号 `text-2xs`（11px）。title、section、item 一律 `text-fg`。
