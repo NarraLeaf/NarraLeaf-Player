@@ -185,7 +185,7 @@ export function BoothPage(props: {
                                         ))}
                                     </Select>
                                     <Button
-                                        size="lg"
+                                        size="md"
                                         variant="primary"
                                         fullWidth
                                         disabled={!booth.pinConfigured || otherRunning}
