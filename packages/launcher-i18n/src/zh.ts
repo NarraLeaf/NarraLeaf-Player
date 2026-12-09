@@ -52,7 +52,7 @@ export const zh = {
         empty: {
             title: "没有游戏",
             description: "导入的 .nlgame 游戏包会显示在这里",
-            action: "选择游戏包",
+            action: "导入游戏包",
             dragHint: "也可以把游戏包拖到窗口里",
         },
         tile: {

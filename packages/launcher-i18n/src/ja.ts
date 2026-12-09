@@ -52,7 +52,7 @@ export const ja = {
         empty: {
             title: "ゲームがない",
             description: "インポートした .nlgame パッケージがここに表示される",
-            action: "ゲームパッケージを選ぶ",
+            action: "ゲームパッケージをインポート",
             dragHint: "ウィンドウにドロップしたパッケージも追加される",
         },
         tile: {
