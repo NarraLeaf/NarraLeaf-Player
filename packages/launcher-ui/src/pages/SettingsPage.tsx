@@ -96,7 +96,7 @@ export function SettingsPage(props: {
                     <SettingRow
                         label={t("settings.dataLocation")}
                         description={t("settings.dataLocationHelp")}
-                        note={snapshot.portable ? t("settings.portableNote") : undefined}
+                        hint={snapshot.portable ? t("settings.portableNote") : undefined}
                         below={<code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-muted">{snapshot.dataDir}</code>}
                     >
                         {snapshot.features.revealInFileManager ? (
@@ -291,7 +291,7 @@ function TouchSettings(props: {
                 <div className="px-4 py-3">
                     <div className="text-base text-fg">{t("settings.dataLocation")}</div>
                     <div className="mt-0.5 text-sm text-fg-muted">{t("settings.dataLocationHelp")}</div>
-                    {snapshot.portable ? <div className="mt-0.5 text-sm text-warning">{t("settings.portableNote")}</div> : null}
+                    {snapshot.portable ? <div className="mt-0.5 text-sm text-fg-muted">{t("settings.portableNote")}</div> : null}
                     <code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-subtle">{snapshot.dataDir}</code>
                     {snapshot.features.revealInFileManager ? (
                         <Button

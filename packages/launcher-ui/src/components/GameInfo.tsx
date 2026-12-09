@@ -152,9 +152,16 @@ function PathField(props: { label: string; value: string; action?: ReactNode }) 
         <div className="col-span-2 min-w-0">
             <div className={cn("mb-1", TEXT.label)}>{props.label}</div>
             <div className="flex items-start gap-2">
-                <code className="nl-selectable-text min-w-0 flex-1 break-all rounded-md bg-fill-subtle px-2 py-1.5 font-mono text-xs text-fg-muted">
-                    {props.value}
-                </code>
+                {/* Padding lives on the wrapper: a clamped box paints the next line into its own
+                    bottom padding, so the clamp has to sit in a tight box. */}
+                <div className="min-w-0 flex-1 rounded-md bg-fill-subtle px-2 py-1.5">
+                    <code
+                        className="nl-selectable-text line-clamp-2 break-words font-mono text-xs text-fg-muted"
+                        title={props.value}
+                    >
+                        {props.value}
+                    </code>
+                </div>
                 {props.action}
             </div>
         </div>

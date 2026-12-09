@@ -27,6 +27,8 @@ export function SettingRow(props: {
     /** A badge or state marker shown beside the label. */
     labelAddon?: ReactNode;
     description?: string;
+    /** Neutral context under the description; not a warning. */
+    hint?: string | undefined;
     /** Warnings under the description, one per line. */
     note?: string | readonly string[] | undefined;
     below?: ReactNode;
@@ -41,6 +43,7 @@ export function SettingRow(props: {
                         {props.labelAddon}
                     </span>
                     {props.description ? <span className="text-xs text-fg-subtle">{props.description}</span> : null}
+                    {props.hint ? <span className="text-xs text-fg-muted">{props.hint}</span> : null}
                     {(typeof props.note === "string" ? [props.note] : props.note ?? []).map(line => (
                         <span key={line} className="text-xs text-warning">{line}</span>
                     ))}
