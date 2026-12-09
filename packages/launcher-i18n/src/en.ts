@@ -253,7 +253,7 @@ export const en = {
             cancel: "Cancel",
             wrong: "Incorrect password.",
             locked: "Too many attempts. Wait a moment.",
-            hint: "Press {chord} to open this prompt.",
+            hint: "Enter the booth password to leave.",
         },
         cleaning: {
             title: "Starting over",

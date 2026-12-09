@@ -230,7 +230,7 @@ export const ja = {
             cancel: "キャンセル",
             wrong: "パスワードが正しくない",
             locked: "試行回数が多すぎる。しばらく待つ",
-            hint: "{chord} でこの画面を開ける",
+            hint: "パスワードを入力すると終了できる",
         },
         cleaning: {
             title: "最初からやり直す",

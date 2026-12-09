@@ -230,7 +230,7 @@ export const zh = {
             cancel: "取消",
             wrong: "密码不正确",
             locked: "尝试次数过多，请稍后再试",
-            hint: "按 {chord} 打开此提示",
+            hint: "输入展台密码退出",
         },
         cleaning: {
             title: "正在重新开始",
