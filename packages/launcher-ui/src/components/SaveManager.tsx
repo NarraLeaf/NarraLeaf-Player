@@ -146,8 +146,12 @@ export function SaveManager(props: {
                     <GameArt game={props.game} variant="icon" className="h-8 w-8 shrink-0 rounded-md text-sm" />
                     <div className="min-w-0 flex-1">
                         <div className="truncate text-sm text-fg">{props.game.title}</div>
-                        <div className="text-xs text-fg-subtle">
-                            {slots === null ? t("saves.loading") : tn("saves.count", slots.length)}
+                        <div className={cn("text-xs", error ? "text-danger" : "text-fg-subtle")}>
+                            {error
+                                ? t("errors.saveReadFailed")
+                                : slots === null
+                                    ? t("saves.loading")
+                                    : tn("saves.count", slots.length)}
                         </div>
                     </div>
                 </div>
