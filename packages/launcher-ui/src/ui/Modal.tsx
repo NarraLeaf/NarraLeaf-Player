@@ -141,7 +141,7 @@ function DesktopModal(props: {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="ml-auto cursor-default rounded-md p-1 transition-colors hover:bg-fill"
+                        className="nl-focus-ring ml-auto cursor-default rounded-md p-1 transition-colors hover:bg-fill"
                         aria-label={t("common.close")}
                         data-tip={t("common.close")}
                     >

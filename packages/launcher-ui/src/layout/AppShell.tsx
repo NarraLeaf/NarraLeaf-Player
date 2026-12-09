@@ -89,7 +89,7 @@ export function Sidebar(props: {
                                 <button
                                     key={game.gameId}
                                     type="button"
-                                    className="group flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg-muted transition-colors hover:bg-fill hover:text-fg"
+                                    className="nl-focus-ring group flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg-muted transition-colors hover:bg-fill hover:text-fg"
                                     onClick={() => props.onLaunch(game)}
                                     onContextMenu={event => {
                                         event.preventDefault();
@@ -130,7 +130,7 @@ function NavItem(props: { active: boolean; icon: ReactNode; text: string; meta?:
             aria-current={props.active ? "page" : undefined}
             aria-label={props.text}
             className={cn(
-                "flex w-full cursor-default items-center justify-center gap-2 rounded-md py-3 text-sm transition-colors sm:justify-start sm:px-3 sm:py-2",
+                "nl-focus-ring flex w-full cursor-default items-center justify-center gap-2 rounded-md py-3 text-sm transition-colors sm:justify-start sm:px-3 sm:py-2",
                 props.active ? "bg-fill text-fg" : "text-fg-muted hover:bg-fill hover:text-fg",
             )}
             onClick={props.onClick}

@@ -114,7 +114,7 @@ export function Tile(props: {
                         props.onMenu(event, true);
                     }}
                     className={cn(
-                        "absolute right-1.5 top-1.5 grid h-6 w-6 cursor-default place-items-center rounded-md bg-black/40 text-white/85 backdrop-blur-sm transition-opacity hover:bg-black/60 hover:text-white",
+                        "nl-focus-ring absolute right-1.5 top-1.5 grid h-6 w-6 cursor-default place-items-center rounded-md bg-black/40 text-white/85 backdrop-blur-sm transition-opacity hover:bg-black/60 hover:text-white",
                         "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100",
                         "focus-visible:pointer-events-auto focus-visible:opacity-100 touch:pointer-events-auto touch:opacity-100",
                     )}

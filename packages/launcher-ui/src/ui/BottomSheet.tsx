@@ -114,7 +114,7 @@ export function MenuSheet(props: {
             {title === null ? props.header : (
                 <button
                     type="button"
-                    className="flex h-12 w-full cursor-default items-center gap-3 px-2 text-left active:bg-fill"
+                    className="nl-focus-ring flex h-12 w-full cursor-default items-center gap-3 px-2 text-left active:bg-fill"
                     onClick={() => setPath(current => current.slice(0, -1))}
                 >
                     <span className="grid h-10 w-10 place-items-center">
@@ -154,7 +154,7 @@ function MenuRows(props: { entries: MenuEntry[]; onOpen: (index: number) => void
                         aria-checked={checked}
                         disabled={entry.disabled}
                         className={cn(
-                            "flex min-h-12 w-full cursor-default items-center gap-4 px-4 py-2 text-left text-base transition-colors",
+                            "nl-focus-ring flex min-h-12 w-full cursor-default items-center gap-4 px-4 py-2 text-left text-base transition-colors",
                             "active:bg-fill disabled:opacity-40",
                             danger ? "text-danger" : "text-fg",
                         )}

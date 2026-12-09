@@ -49,6 +49,12 @@
     --nl-scrollbar-thumb-faint: rgb(255 255 255 / 0.03);
     --nl-scrollbar-thumb-hover: rgb(255 255 255 / 0.2);
 
+    /* Native checkbox and radio chrome (Studio's `--nl-control-*`). */
+    --nl-control-border: rgb(255 255 255 / 0.3);
+    --nl-control-border-hover: rgb(255 255 255 / 0.5);
+    --nl-control-fill: rgb(255 255 255 / 0.05);
+    --nl-control-fill-hover: rgb(255 255 255 / 0.1);
+
     /* Height of the window's title strip; the native window controls are laid over it. */
     --nl-titlebar-height: 40px;
 
@@ -92,6 +98,11 @@
         --nl-scrollbar-thumb-dim: rgb(15 23 42 / 0.13);
         --nl-scrollbar-thumb-faint: rgb(15 23 42 / 0.05);
         --nl-scrollbar-thumb-hover: rgb(15 23 42 / 0.35);
+
+        --nl-control-border: rgb(15 23 42 / 0.35);
+        --nl-control-border-hover: rgb(15 23 42 / 0.55);
+        --nl-control-fill: rgb(15 23 42 / 0.04);
+        --nl-control-fill-hover: rgb(15 23 42 / 0.08);
     }
 }
 
@@ -118,10 +129,18 @@ body {
 }
 
 /*
- * Studio clears the outline of every focused native control and draws focus as a border colour
- * instead; a visible ring on a native control is opt-in through `.nl-focus-ring`. See Studio's
- * docs/design-system.md §5.
+ * Studio clears the default outline everywhere: a focused element shows focus through its own
+ * border colour (`focus:border-primary`) or an opt-in `.nl-focus-ring`, never the browser's ring.
+ * The universal rule covers non-native focusables (rows with `tabindex`, menu containers); the
+ * native-control rule repeats it with `!important` so no utility can quietly bring the UA outline
+ * back. See Studio's docs/design-system.md §5.
  */
+*:focus,
+*:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 input:focus,
 textarea:focus,
 button:focus,
@@ -130,9 +149,120 @@ select:focus {
     box-shadow: none !important;
 }
 
+/*
+ * The opt-in visible ring. It must stay after (and keep `!important` over) the reset above: a plain
+ * `outline` declaration here would be discarded by the `!important` native-control rule.
+ */
 .nl-focus-ring:focus-visible {
     outline: 2px solid rgb(var(--nl-primary)) !important;
     outline-offset: 1px !important;
+}
+
+/*
+ * Native checkbox and radio controls, as Studio draws them. The launcher draws no checkbox today;
+ * these rules are here so the first one that appears is the themed control, not the platform
+ * widget. Colours come from the `--nl-control-*` tokens.
+ *
+ * The focus glow is `!important` because the native-control reset above is: the reset discards a
+ * non-important `box-shadow` silently, which would leave these controls with no focus indicator.
+ */
+input[type="radio"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--nl-control-border);
+    border-radius: 50%;
+    background: var(--nl-control-fill);
+    cursor: default;
+    position: relative;
+    transition: all 150ms ease;
+}
+
+input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--nl-control-border);
+    border-radius: 3px;
+    background: var(--nl-control-fill);
+    cursor: default;
+    position: relative;
+    transition: all 150ms ease;
+}
+
+input[type="checkbox"]:checked {
+    background: rgb(var(--nl-primary));
+    border-color: rgb(var(--nl-primary));
+}
+
+input[type="checkbox"]:checked::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 0;
+    width: 6px;
+    height: 10px;
+    border: solid rgb(var(--nl-on-primary));
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+
+input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--nl-control-border-hover);
+    background: var(--nl-control-fill-hover);
+}
+
+/* Lift the accent rather than naming a second colour, so the hover follows a custom accent. */
+input[type="checkbox"]:checked:hover {
+    filter: brightness(1.12);
+}
+
+input[type="checkbox"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+input[type="checkbox"]:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(var(--nl-primary) / 0.3) !important;
+}
+
+input[type="radio"]:checked {
+    border-color: rgb(var(--nl-primary));
+    background: var(--nl-control-fill);
+}
+
+input[type="radio"]:checked::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgb(var(--nl-primary));
+}
+
+input[type="radio"]:hover:not(:disabled) {
+    border-color: var(--nl-control-border-hover);
+    background: var(--nl-control-fill-hover);
+}
+
+input[type="radio"]:checked:hover::after {
+    background: rgb(var(--nl-primary));
+    filter: brightness(1.12);
+}
+
+input[type="radio"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+input[type="radio"]:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(var(--nl-primary) / 0.3) !important;
 }
 
 ::selection {

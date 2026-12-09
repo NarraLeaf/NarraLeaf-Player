@@ -59,7 +59,7 @@ export function Toasts(props: { items: ToastItem[]; onDismiss: (id: number) => v
                         </p>
                         <button
                             type="button"
-                            className="-mr-1 -mt-1 grid h-6 w-6 shrink-0 cursor-default place-items-center rounded-md text-fg-muted hover:bg-fill hover:text-fg"
+                            className="nl-focus-ring -mr-1 -mt-1 grid h-6 w-6 shrink-0 cursor-default place-items-center rounded-md text-fg-muted hover:bg-fill hover:text-fg"
                             onClick={() => props.onDismiss(item.id)}
                             aria-label={t("common.close")}
                             data-tip={t("common.close")}

@@ -39,14 +39,14 @@ export function GameInfo(props: {
                     {props.canReveal ? (
                         <button
                             type="button"
-                            className={cn(dialogFooterButtonClass({ variant: "secondary" }), "mr-auto")}
+                            className={cn(dialogFooterButtonClass({ variant: "secondary" }), "mr-auto nl-focus-ring")}
                             onClick={() => void api.revealGameFolder(game.gameId)}
                         >
                             <FolderOpen className="h-4 w-4" />
                             {t("info.openFolder")}
                         </button>
                     ) : null}
-                    <button type="button" className={dialogFooterButtonClass({ variant: "primary" })} onClick={props.onClose}>
+                    <button type="button" className={cn(dialogFooterButtonClass({ variant: "primary" }), "nl-focus-ring")} onClick={props.onClose}>
                         {t("common.done")}
                     </button>
                 </>

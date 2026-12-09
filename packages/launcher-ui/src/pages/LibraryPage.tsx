@@ -247,7 +247,7 @@ export function LibraryPage(props: {
                             placeholder={t("launcher.search.placeholder")}
                             aria-label={t("launcher.search.placeholder")}
                             enterKeyHint="search"
-                            className="h-12 min-w-0 flex-1 cursor-text bg-transparent px-1 text-base text-fg placeholder-fg-subtle outline-none"
+                            className="h-12 min-w-0 flex-1 cursor-text border border-transparent bg-transparent px-1 text-base text-fg placeholder-fg-subtle outline-none focus:border-primary"
                         />
                         {query ? (
                             <AppBarButton onClick={() => setQuery("")} aria-label={t("launcher.search.clear")}>
@@ -291,7 +291,7 @@ export function LibraryPage(props: {
                             onRightIconClick={query ? () => setQuery("") : undefined}
                             // Borderless until focused, as in Studio: a box spanning the header would
                             // compete with the grid for attention.
-                            className="border-transparent bg-transparent focus:border-edge-strong"
+                            className="border-transparent bg-transparent"
                         />
                     </div>
                     <Button size="sm" variant="primary" onClick={props.onImport} disabled={props.installing}>
@@ -414,7 +414,7 @@ export function LibraryPage(props: {
                     onClick={props.onImport}
                     disabled={props.installing}
                     className={cn(
-                        "fixed bottom-[calc(1rem+var(--nl-inset-bottom))] right-4 z-30 flex h-14 cursor-default items-center gap-2 rounded-full bg-primary px-5",
+                        "nl-focus-ring fixed bottom-[calc(1rem+var(--nl-inset-bottom))] right-4 z-30 flex h-14 cursor-default items-center gap-2 rounded-full bg-primary px-5",
                         "text-sm font-medium text-on-primary shadow-lg shadow-black/30 transition active:brightness-110 disabled:opacity-50",
                     )}
                 >

@@ -134,7 +134,7 @@ export function Input({ size = "md", leftIcon, rightIcon, rightIconLabel, onRigh
                 onRightIconClick ? (
                     <button
                         type="button"
-                        className="absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 cursor-default place-items-center rounded-md text-fg-subtle hover:bg-fill hover:text-fg"
+                        className="nl-focus-ring absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 cursor-default place-items-center rounded-md text-fg-subtle hover:bg-fill hover:text-fg"
                         onClick={onRightIconClick}
                         aria-label={rightIconLabel}
                         data-tip={rightIconLabel}
