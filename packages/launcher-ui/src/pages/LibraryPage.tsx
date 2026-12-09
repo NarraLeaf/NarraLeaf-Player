@@ -16,7 +16,7 @@ import { Tile, TILE_CELL, TILE_GAP, type DropSide } from "../components/Tile";
 import { ContextMenu, type MenuEntry } from "../ui/ContextMenu";
 import { MenuSheet } from "../ui/BottomSheet";
 import { useBackLayer } from "../ui/backStack";
-import { Button, Input } from "../ui/controls";
+import { Button, Input, TEXT } from "../ui/controls";
 import { cn } from "../ui/cn";
 import { PRODUCT_MARK_SRC } from "../layout/AppShell";
 import { AppBar, AppBarButton, BackButton } from "../layout/MobileShell";
@@ -526,8 +526,7 @@ function GroupHeading(props: {
                 type="button"
                 onClick={props.onEdit}
                 className={cn(
-                    "nl-focus-ring min-w-0 cursor-default truncate rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-fill",
-                    named ? "text-fg-muted hover:text-fg" : "text-fg-subtle",
+                    "nl-focus-ring min-w-0 cursor-default truncate rounded-md px-1 py-0.5 text-left text-sm text-fg transition-colors hover:bg-fill",
                     !named && props.soleGroup && "opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
                 )}
                 data-tip={t("launcher.group.rename")}
@@ -555,7 +554,7 @@ function EmptyLibrary(props: { installing: boolean; dragAndDrop: boolean; onImpo
     return (
         <div className="flex h-full min-h-0 flex-col items-center justify-center gap-8 px-6 pb-10 text-center">
             <div>
-                <h1 className="m-0 text-xl font-medium text-fg">{t("launcher.empty.title")}</h1>
+                <h1 className={cn("m-0", TEXT.title)}>{t("launcher.empty.title")}</h1>
                 <p className="m-0 mt-2 text-sm text-fg-muted">{t("launcher.empty.description")}</p>
             </div>
             <button

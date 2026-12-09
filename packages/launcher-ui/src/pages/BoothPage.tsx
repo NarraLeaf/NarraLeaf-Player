@@ -144,7 +144,7 @@ export function BoothPage(props: {
                         </div>
 
                         <div className="min-w-0 flex-1 basis-60">
-                            <span className="text-base font-semibold text-fg">
+                            <span className={TEXT.section}>
                                 {active
                                     ? t("settings.booth.stateRunning")
                                     : t("settings.booth.stateReady")}

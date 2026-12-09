@@ -100,6 +100,8 @@ Studio 把亮色块限定在 `.nl-studio` 下，因为同一份 stylesheet 也�
 - disabled：`disabled:opacity-50 disabled:cursor-not-allowed`。
 - 动效：小交互 `duration-150`，浮层 200ms（`animate-fade-in` / `animate-scale-in`）。`prefers-reduced-motion` 下压到 0.01ms。
 - 媒体例外：封面、遮罩、模态背板、封面上的状态角标保留硬编码深色，不跟随主题。
+- 媒体排版例外：小磁贴的首字用 `text-[2.5rem]`，随磁贴尺寸取字号，不进文字层级；图标变体的首字下限 11px，随容器按 `max(11px, 0.6em)` 缩放。
+- 功能性等宽文本例外：发行者指纹用 `tracking-wide` 拉开字符间距，便于逐字核对，不属于正文排版。
 
 ### 游戏内展台 overlay
 
