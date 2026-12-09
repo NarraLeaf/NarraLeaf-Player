@@ -131,8 +131,8 @@ select:focus {
 }
 
 .nl-focus-ring:focus-visible {
-    outline: 1px solid rgb(var(--nl-primary)) !important;
-    outline-offset: 2px !important;
+    outline: 2px solid rgb(var(--nl-primary)) !important;
+    outline-offset: 1px !important;
 }
 
 ::selection {
@@ -226,7 +226,8 @@ select:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *,
+    /* Spinners are the exception, as in Studio: a loading indicator that stops moving reads as a hang. */
+    *:not(.animate-spin),
     *::before,
     *::after {
         animation-duration: 0.01ms !important;

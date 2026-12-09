@@ -424,7 +424,7 @@ button {
     transition: background-color 150ms ease, filter 150ms ease, transform 120ms ease;
 }
 button:active { transform: translateY(1px); }
-button:focus-visible { outline: 1px solid #40a8c4; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid #40a8c4; outline-offset: 1px; }
 button.secondary { background: rgba(255, 255, 255, 0.05); color: #eef1f5; }
 button.secondary:hover { background: rgba(255, 255, 255, 0.10); }
 button.primary { background: #40a8c4; color: #ffffff; }
