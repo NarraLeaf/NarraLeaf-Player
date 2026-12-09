@@ -387,7 +387,7 @@ export const ja = {
     },
 
     errors: {
-        choosePackage: ".nlgame ゲームパッケージを選ぶ",
+        choosePackage: ".nlgame 形式のゲームパッケージを選ぶ",
         readPackage: "ゲームパッケージを読み込めなかった",
         badSignature: "パッケージの署名が内容と一致しない。発行者の署名後に改変された可能性がある",
         notPackage: "NarraLeaf のゲームパッケージではない",

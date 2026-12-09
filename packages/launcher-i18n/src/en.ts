@@ -303,7 +303,7 @@ export const en = {
         title: "Settings",
         subtitle: "Launcher behavior and data location",
         defaultLaunchMode: "Default launch",
-        defaultLaunchModeHelp: "Used when a game tile is clicked. Quick start skips the title screen.",
+        defaultLaunchModeHelp: "Used when a game tile is opened. Quick start skips the title screen.",
         appearance: "Appearance",
         theme: {
             system: "Use system setting",
