@@ -526,7 +526,7 @@ function GroupHeading(props: {
                 type="button"
                 onClick={props.onEdit}
                 className={cn(
-                    "min-w-0 cursor-default truncate rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-fill",
+                    "nl-focus-ring min-w-0 cursor-default truncate rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-fill",
                     named ? "text-fg-muted hover:text-fg" : "text-fg-subtle",
                     !named && props.soleGroup && "opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
                 )}
@@ -538,7 +538,7 @@ function GroupHeading(props: {
                 type="button"
                 onClick={props.onMenu}
                 className={cn(
-                    "cursor-default rounded-md text-fg-subtle transition-opacity hover:bg-fill hover:text-fg",
+                    "nl-focus-ring cursor-default rounded-md text-fg-subtle transition-opacity hover:bg-fill hover:text-fg",
                     props.touch ? "p-2.5" : "p-1 opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
                 )}
                 aria-label={t("launcher.group.actions")}

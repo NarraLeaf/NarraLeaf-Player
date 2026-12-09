@@ -365,7 +365,11 @@ function TouchRow(props: { label: string; value?: string; onClick?: () => void; 
         <div
             role={props.trailing ? undefined : "button"}
             tabIndex={props.trailing ? undefined : 0}
-            className="flex min-h-14 cursor-default items-center gap-4 px-4 py-3 transition-colors active:bg-fill"
+            className={cn(
+                "flex min-h-14 cursor-default items-center gap-4 px-4 py-3 transition-colors active:bg-fill",
+                // A row holding a switch is not itself focusable: the switch is.
+                !props.trailing && "nl-focus-ring",
+            )}
             onClick={event => {
                 if (event.target instanceof Element && event.target.closest("[role=switch]")) {
                     return;
