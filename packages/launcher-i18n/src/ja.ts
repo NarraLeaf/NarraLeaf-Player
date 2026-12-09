@@ -9,8 +9,6 @@ export const ja = {
         delete: "削除",
         refresh: "更新",
         import: "インポート",
-        export: "エクスポート",
-        open: "開く",
         copy: "コピー",
         copied: "コピーした",
         copyFailed: "コピーできなかった",
@@ -26,15 +24,6 @@ export const ja = {
     },
 
     launcher: {
-        subtitle: {
-            empty: "ゲームなし",
-            games: {
-                other: "{count} 本のゲーム",
-            },
-            running: {
-                other: "{count} 本を実行中",
-            },
-        },
         importGame: "ゲームをインポート",
         importing: "インポート中…",
         nav: {
@@ -250,9 +239,6 @@ export const ja = {
     info: {
         title: "ゲーム情報",
         fields: {
-            title: "タイトル",
-            author: "作者",
-            version: "バージョン",
             status: "状態",
             gameId: "ゲーム識別子",
             installedAt: "インストール日時",
@@ -277,7 +263,6 @@ export const ja = {
 
     settings: {
         title: "設定",
-        subtitle: "ランチャーの動作とデータの場所",
         defaultLaunchMode: "既定の起動方法",
         defaultLaunchModeHelp: "ゲームのタイルをクリックしたときに使う。クイックスタートはタイトル画面を飛ばす",
         appearance: "外観",
@@ -333,7 +318,6 @@ export const ja = {
             passwordMismatch: "パスワードが一致しない",
             passwordSaved: "パスワードを設定した",
             passwordRemoved: "パスワードを削除した",
-            groupStart: "開始",
             groupAccess: "アクセス",
             groupSystem: "システム",
             idleReset: "無操作リセット",
@@ -407,7 +391,6 @@ export const ja = {
         gameRunningDelete: "ゲームを実行中。セーブを削除できない",
         gameRunningImport: "ゲームを実行中。セーブをインポートできない",
         saveReadFailed: "セーブを読み込めなかった",
-        saveWriteFailed: "セーブを書き込めなかった",
         exportFailed: "セーブをエクスポートできなかった",
         importFailed: "セーブをインポートできなかった",
         cancelled: "インストールを取り消した",
@@ -429,7 +412,6 @@ export const ja = {
         saveNewer: "セーブは新しい Player が書き込んだもの",
         saveNotSave: "NarraLeaf のセーブファイルではない",
         saveCorrupt: "セーブファイルが壊れている",
-        saveImportConflict: "ゲームを実行中。セーブをインポートできない",
         saveBackupFailed: "現在のセーブをバックアップできなかった",
     },
 } satisfies LocaleMessages;

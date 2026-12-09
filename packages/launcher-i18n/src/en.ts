@@ -21,10 +21,8 @@ export const en = {
         delete: "Delete",
         refresh: "Refresh",
         import: "Import",
-        export: "Export",
-        open: "Open",
         copy: "Copy",
-        copied: "Copied",
+        copied: "Copied.",
         copyFailed: "Copy failed.",
         retry: "Retry",
         loading: "Loading…",
@@ -38,17 +36,6 @@ export const en = {
     },
 
     launcher: {
-        subtitle: {
-            empty: "No games",
-            games: {
-                one: "{count} game",
-                other: "{count} games",
-            },
-            running: {
-                one: "{count} running",
-                other: "{count} running",
-            },
-        },
         importGame: "Import game",
         importing: "Importing…",
         nav: {
@@ -117,16 +104,16 @@ export const en = {
             onlyPackages: "Only .nlgame game packages can be imported.",
         },
         install: {
-            imported: "Imported {title}",
-            updated: "Updated {title}",
-            reinstalled: "Reinstalled {title}",
+            imported: "Imported {title}.",
+            updated: "Updated {title}.",
+            reinstalled: "Reinstalled {title}.",
             importedMany: {
-                one: "Imported {count} game",
-                other: "Imported {count} games",
+                one: "Imported {count} game.",
+                other: "Imported {count} games.",
             },
         },
         remove: {
-            removed: "Removed {title}",
+            removed: "Removed {title}.",
         },
         errors: {
             startupTitle: "NarraLeaf Player could not start",
@@ -216,8 +203,8 @@ export const en = {
         },
         exported: "Save file exported.",
         imported: {
-            one: "Imported {count} save",
-            other: "Imported {count} saves",
+            one: "Imported {count} save.",
+            other: "Imported {count} saves.",
         },
         deleted: "Save deleted.",
         playtime: {
@@ -273,9 +260,6 @@ export const en = {
     info: {
         title: "Game info",
         fields: {
-            title: "Title",
-            author: "Author",
-            version: "Version",
             status: "Status",
             gameId: "Game identifier",
             installedAt: "Installed",
@@ -301,7 +285,6 @@ export const en = {
 
     settings: {
         title: "Settings",
-        subtitle: "Launcher behavior and data location",
         defaultLaunchMode: "Default launch",
         defaultLaunchModeHelp: "Used when a game tile is opened. Quick start skips the title screen.",
         appearance: "Appearance",
@@ -318,14 +301,14 @@ export const en = {
         saveLocationChange: "Change…",
         saveLocationReset: "Use default",
         saveLocationDialog: "Choose save folder",
-        saveLocationChanged: "Save location changed",
+        saveLocationChanged: "Save location changed.",
         saveLocationMoved: {
-            one: "Moved {count} save file",
-            other: "Moved {count} save files",
+            one: "Moved {count} save file.",
+            other: "Moved {count} save files.",
         },
         saveLocationConflicts: {
-            one: "{count} duplicate save was put in the backups folder",
-            other: "{count} duplicate saves were put in the backups folder",
+            one: "{count} duplicate save was put in the backups folder.",
+            other: "{count} duplicate saves were put in the backups folder.",
         },
         portableNote: "Portable mode keeps data beside the application.",
         general: "General",
@@ -359,7 +342,6 @@ export const en = {
             passwordMismatch: "The passwords do not match.",
             passwordSaved: "Booth password saved.",
             passwordRemoved: "Booth password removed.",
-            groupStart: "Start",
             groupAccess: "Access",
             groupSystem: "System",
             idleReset: "Idle reset",
@@ -433,7 +415,6 @@ export const en = {
         gameRunningDelete: "The game is running. Saves cannot be deleted.",
         gameRunningImport: "The game is running. Saves cannot be imported.",
         saveReadFailed: "The save file could not be read.",
-        saveWriteFailed: "The save file could not be written.",
         exportFailed: "The save file could not be exported.",
         importFailed: "The save file could not be imported.",
         cancelled: "Installation cancelled.",
@@ -455,7 +436,6 @@ export const en = {
         saveNewer: "That save was written by a newer Player version.",
         saveNotSave: "That file is not a NarraLeaf save file.",
         saveCorrupt: "The save file is damaged.",
-        saveImportConflict: "Saves cannot be imported while the game is running.",
         saveBackupFailed: "The current save file could not be backed up.",
     },
 } as const;

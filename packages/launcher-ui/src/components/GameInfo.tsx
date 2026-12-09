@@ -39,7 +39,7 @@ export function GameInfo(props: {
                     {props.canReveal ? (
                         <button
                             type="button"
-                            className={`${dialogFooterButtonClass({ variant: "secondary" })} mr-auto`}
+                            className={cn(dialogFooterButtonClass({ variant: "secondary" }), "mr-auto")}
                             onClick={() => void api.revealGameFolder(game.gameId)}
                         >
                             <FolderOpen className="h-4 w-4" />
@@ -157,7 +157,7 @@ function PathField(props: { label: string; value: string; action?: ReactNode }) 
                 <div className="min-w-0 flex-1 rounded-md bg-fill-subtle px-2 py-1.5">
                     <code
                         className="nl-selectable-text line-clamp-2 break-words font-mono text-xs text-fg-muted"
-                        title={props.value}
+                        data-tip={props.value}
                     >
                         {props.value}
                     </code>

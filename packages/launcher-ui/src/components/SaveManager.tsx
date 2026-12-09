@@ -130,7 +130,7 @@ export function SaveManager(props: {
             footer={
                 <>
                     {props.canReveal ? (
-                        <button type="button" className={`${dialogFooterButtonClass({ variant: "secondary" })} mr-auto`} onClick={() => void revealSave()}>
+                        <button type="button" className={cn(dialogFooterButtonClass({ variant: "secondary" }), "mr-auto")} onClick={() => void revealSave()}>
                             <FolderOpen className="h-4 w-4" />
                             {t("saves.reveal")}
                         </button>
