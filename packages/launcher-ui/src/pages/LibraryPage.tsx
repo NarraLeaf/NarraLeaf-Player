@@ -501,6 +501,11 @@ function GroupHeading(props: {
                     onChange={event => setDraft(event.target.value)}
                     onBlur={() => props.onCommit(draft)}
                     onKeyDown={event => {
+                        // While an IME is composing, the keys are its own: Enter confirms the
+                        // candidate list, not the group name.
+                        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+                            return;
+                        }
                         if (event.key === "Enter") {
                             event.preventDefault();
                             props.onCommit(draft);
