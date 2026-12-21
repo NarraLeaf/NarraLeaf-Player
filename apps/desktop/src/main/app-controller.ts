@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -19,6 +20,7 @@ import {
     type BoothSettings,
     type DefaultLaunchMode,
     type GameRuntimeState,
+    type GameVersion,
     type InstallReport,
     type LauncherSettings,
     type LauncherSnapshot,
@@ -30,16 +32,21 @@ import {
     type Result,
     type SaveLocation,
     type SaveLocationChange,
+    type SaveLocationReview,
+    type SaveListResult,
     type SaveSlotSummary,
     normalizeLayout,
     sameLayout,
 } from "@narraleaf/player-launcher-protocol";
 import type { PlayerLaunchOptions, PlayerSaveHeader } from "@narraleaf/player-protocol";
-import { PLAYER_HOST_API_VERSION } from "@narraleaf/player-protocol";
+import { isValidGameId, PLAYER_HOST_API_VERSION } from "@narraleaf/player-protocol";
 import { GameLibrary, gameStorageKey, toLauncherError, type InstalledGame, type InstallPrompts } from "./library";
 import { getPlayerPaths, type PlayerPaths } from "./paths";
-import { LibraryStateStore, SettingsStore } from "./state";
-import { SaveStoreRegistry, SaveStoreError, isBackupOfGame } from "./save-store";
+import { onRetention } from "./custody";
+import { DirectoryLockedError, withDirectoryLocks } from "./directory-lock";
+import { LibraryStateStore, SettingsCommittedError, SettingsStore, SettingsUnconfirmedError } from "./state";
+import { restrictedStatus } from "./save-errors";
+import { SaveStoreRegistry, SaveStoreError } from "./save-store";
 import { GameContentServer } from "./game-server";
 import { HostApi, type GameContext } from "./host-api";
 import { ProgressStore } from "./progress-store";
@@ -49,9 +56,9 @@ import { isValidBoothPin } from "./booth-pin";
 import { mergeBoothSettings } from "./booth-settings";
 import {
     checkSaveDirectory,
+    isDirectoryAvailable,
     planRelocation,
     relocateSaves,
-    removeStaleTemporaries,
     sameDirectory,
     type ConflictPolicy,
     type DirectoryProblem,
@@ -82,11 +89,33 @@ const GAME_WINDOW_DEFAULTS = {
     minHeight: 450,
 };
 
+/**
+ * The launcher window's chrome colours. The main process cannot read CSS custom properties, so
+ * these are copied literals; they must stay equal to the tokens in
+ * `packages/launcher-ui/src/styles.css` (listed in `docs/design-system.md` §2).
+ */
+const WINDOW_CHROME = {
+    dark: {
+        surface: "#0f1115",       // `--nl-surface`
+        surfaceSunken: "#0b0d12", // `--nl-surface-sunken`
+        fgMuted: "#9aa3ae",       // `--nl-fg-muted`
+    },
+    light: {
+        surface: "#eef0f4",       // `--nl-surface`
+        surfaceSunken: "#e3e6ec", // `--nl-surface-sunken`
+        fgMuted: "#5a6472",       // `--nl-fg-muted`
+    },
+} as const;
+
+/** `--nl-titlebar-height` in the launcher's styles.css. */
+const TITLEBAR_HEIGHT = 40;
+
 export class AppController {
     readonly paths: PlayerPaths;
     readonly library: GameLibrary;
     readonly saves: SaveStoreRegistry;
     private readonly settingsStore: SettingsStore;
+    private readonly boothEndListeners = new Set<() => void>();
     private readonly libraryState: LibraryStateStore;
     private readonly server = new GameContentServer();
     private readonly progress: ProgressStore;
@@ -106,13 +135,25 @@ export class AppController {
     constructor(private readonly playerVersion: string) {
         this.paths = getPlayerPaths();
         this.library = new GameLibrary(this.paths);
-        this.settingsStore = new SettingsStore(this.paths.settingsFile);
+        onRetention(reason => dialog.showErrorBox(t("errors.retainedFiles"), t("errors.retainedFilesDetail", { reason })));
+        this.settingsStore = new SettingsStore(this.paths.settingsFile, this.paths.savesDir, theme => {
+            nativeTheme.themeSource = theme;
+        });
+        const dataDir = (this.paths as { dataDir?: string }).dataDir ?? path.dirname(this.paths.settingsFile);
         this.saves = new SaveStoreRegistry(
             this.settingsStore.getSavesDirectory() ?? this.paths.savesDir,
             playerVersion,
+            path.join(dataDir, "save-operations"),
+            gameId => {
+                const game = this.library.get(gameId);
+                return game?.gameId === gameId && game.current ? installationOf(game) : null;
+            },
+            root => this.locationSetting(root),
+            () => this.settingsStore.confirmDirectory()
+                ? this.settingsStore.getSavesDirectory() ?? this.paths.savesDir
+                : undefined,
         );
         this.libraryState = new LibraryStateStore(this.paths.libraryStateFile);
-        nativeTheme.themeSource = this.settingsStore.get().theme;
         nativeTheme.on("updated", () => {
             const window = this.launcherWindow;
             if (window && !window.isDestroyed()) {
@@ -133,11 +174,26 @@ export class AppController {
 
     async start(): Promise<void> {
         await this.server.start();
+        const settingsRecovery = this.settingsStore.getRecovery();
+        if (settingsRecovery) {
+            const detail = settingsRecovery.recoveredSavesDirectory
+                ? t("errors.settingsRecoveredDetail", {
+                    backup: settingsRecovery.backupPath,
+                    directory: settingsRecovery.recoveredSavesDirectory,
+                })
+                : t("errors.settingsRecoveredDetailNoDirectory", { backup: settingsRecovery.backupPath });
+            await this.showMessage({
+                type: "warning",
+                title: t("errors.settingsRecovered"),
+                message: t("errors.settingsRecovered"),
+                detail,
+                buttons: [t("common.done")],
+                defaultId: 0,
+                noLink: true,
+            });
+        }
         this.library.cleanupOldVersions();
         this.persistLayout();
-        if (this.saves.isAvailable()) {
-            removeStaleTemporaries(this.saves.directory);
-        }
     }
 
     createLauncherWindow(): BrowserWindow {
@@ -201,14 +257,14 @@ export class AppController {
     }
 
     private launcherBackgroundColor(): string {
-        return nativeTheme.shouldUseDarkColors ? "#0f1115" : "#eef0f4";
+        const chrome = nativeTheme.shouldUseDarkColors ? WINDOW_CHROME.dark : WINDOW_CHROME.light;
+        return chrome.surface;
     }
 
     /** The title strip is `surface-sunken` with `fg-muted` glyphs; see the launcher's styles.css. */
     private launcherTitleBarOverlay(): Electron.TitleBarOverlayOptions {
-        return nativeTheme.shouldUseDarkColors
-            ? { color: "#0b0d12", symbolColor: "#9aa3ae", height: 40 }
-            : { color: "#e3e6ec", symbolColor: "#5a6472", height: 40 };
+        const chrome = nativeTheme.shouldUseDarkColors ? WINDOW_CHROME.dark : WINDOW_CHROME.light;
+        return { color: chrome.surfaceSunken, symbolColor: chrome.fgMuted, height: TITLEBAR_HEIGHT };
     }
 
     focusLauncher(): void {
@@ -258,7 +314,13 @@ export class AppController {
             games,
             layout: this.currentLayout(),
             runningGameIds: [...this.running.keys()],
-            features: { revealInFileManager: true, dragAndDrop: true, boothMode: true },
+            features: {
+                saveImport: "switch",
+                revealInFileManager: true,
+                dragAndDrop: true,
+                boothMode: true,
+                versionRollback: true,
+            },
         };
     }
 
@@ -324,6 +386,7 @@ export class AppController {
                 confirmReplace: input => this.confirmReplace(input),
                 confirmPublisher: input => this.confirmPublisher(input),
             });
+            if (report.ok) this.saves.lifecycleChanged(report.gameId);
             reports.push(report);
         }
         if (reports.some(report => report.ok)) {
@@ -333,11 +396,12 @@ export class AppController {
         return reports;
     }
 
-    async removeGame(gameId: string): Promise<Result<{ removed: boolean; savesDeleted: boolean }>> {
+    async removeGame(gameId: string): Promise<Result<{ removed: boolean; savesDeleted: boolean; retained?: boolean }>> {
         const game = this.library.get(gameId);
         if (!game) {
             return failure("not_found", t("errors.notInstalled"));
         }
+        const consume = this.saves.removalDecision(gameId);
         const response = await this.showMessage({
             type: "warning",
             title: t("launcher.dialog.remove.title"),
@@ -348,7 +412,8 @@ export class AppController {
                 t("launcher.dialog.remove.deleteSaves"),
                 t("common.cancel"),
             ],
-            defaultId: 0,
+            // Enter is not the way to remove a game: the safe answer is the default.
+            defaultId: 2,
             cancelId: 2,
             noLink: true,
         });
@@ -356,33 +421,51 @@ export class AppController {
             return { ok: true, value: { removed: false, savesDeleted: false } };
         }
         const deleteSaves = response.response === 1;
-        this.closeGameWindow(gameId);
+        if (deleteSaves && !this.saves.confirmDirectory()) {
+            return failure("io_error", this.settingsStore.pauseReason());
+        }
+        const savePath = deleteSaves ? this.saves.filePathFor(gameId) : "";
+        const backupsDirectory = deleteSaves ? this.saves.backupsDirectory : "";
+        const directories = deleteSaves
+            ? [path.dirname(savePath), backupsDirectory].filter(isDirectoryAvailable)
+            : [];
+        let removed = false;
+        let savesDeleted = false;
+        let cleanup: (() => boolean) | undefined;
         try {
-            this.library.remove(gameId);
+            return withDirectoryLocks(directories, () => {
+                consume(deleteSaves);
+                this.closeGameWindow(gameId);
+                if (deleteSaves) cleanup = this.saves.prepareRemoval(gameId);
+                this.library.remove(gameId);
+                removed = true;
+                this.saves.lifecycleChanged(gameId);
+                this.libraryState.forget(gameId);
+                this.persistLayout();
+                const retained = cleanup?.() ?? false;
+                savesDeleted = deleteSaves;
+                this.notifyLibraryChanged(true);
+                return { ok: true, value: { removed: true, savesDeleted, retained } };
+            });
         } catch (error) {
+            if (removed) {
+                this.libraryState.forget(gameId);
+                this.persistLayout();
+                this.notifyLibraryChanged(true);
+                const detail = this.saves.launcherError(error, gameId);
+                return { ok: false, error: Object.assign(detail, {
+                    removed: true, savesDeleted: false,
+                    message: [t("errors.saveCleanupIncomplete"), detail.message].join("\n"),
+                }) };
+            }
+            if (error instanceof DirectoryLockedError) {
+                return failure("io_error", error.message);
+            }
+            if (error instanceof SaveStoreError) {
+                return { ok: false, error: this.saves.launcherError(error, gameId) };
+            }
             return { ok: false, error: toLauncherError(error, t("errors.removeFailed")) };
         }
-        this.libraryState.forget(gameId);
-        this.persistLayout();
-        let savesDeleted = false;
-        if (deleteSaves) {
-            this.saves.close(gameId);
-            const savePath = this.saves.filePathFor(gameId);
-            fs.rmSync(savePath, { force: true });
-            try {
-                for (const entry of fs.readdirSync(this.saves.backupsDirectory)) {
-                    const backup = path.join(this.saves.backupsDirectory, entry);
-                    if (isBackupOfGame(backup, gameId)) {
-                        fs.rmSync(backup, { force: true });
-                    }
-                }
-            } catch {
-                // No backups directory yet.
-            }
-            savesDeleted = true;
-        }
-        this.notifyLibraryChanged(true);
-        return { ok: true, value: { removed: true, savesDeleted } };
     }
 
     async launchGame(request: LaunchRequest): Promise<Result<null>> {
@@ -397,7 +480,8 @@ export class AppController {
             return failure("unsupported", t("errors.newerPlayer"));
         }
         if (!this.running.has(request.gameId) && !this.saves.isAvailable()) {
-            return failure("io_error", t("errors.saveLocationUnavailable"));
+            if (!this.saves.confirmDirectory()) return failure("io_error", this.settingsStore.pauseReason());
+            return { ok: false, error: this.saves.launcherError(new SaveStoreError("save_location_unavailable", [this.saves.directory])) };
         }
         const existing = this.running.get(request.gameId);
         if (existing) {
@@ -408,14 +492,14 @@ export class AppController {
             existing.window.focus();
             return { ok: true, value: null };
         }
-        const mode = this.resolveLaunchMode(game, request.mode, request.saveId);
-        if (!mode) {
-            return failure("invalid_argument", t("errors.noSaves"));
-        }
         try {
+            const mode = this.resolveLaunchMode(game, request.mode, request.saveId);
+            if (!mode) {
+                return failure("invalid_argument", t("errors.noSaves"));
+            }
             this.openGameWindow(game, mode.mode, mode.saveId);
         } catch (error) {
-            return { ok: false, error: toLauncherError(error, t("launcher.errors.launchFailed")) };
+            return { ok: false, error: toLauncherError(error, t("launcher.errors.launchFailed"), this.saves, game.gameId) };
         }
         this.libraryState.recordLaunch(game.gameId, new Date().toISOString());
         this.notifyLibraryChanged(true);
@@ -432,6 +516,17 @@ export class AppController {
         this.libraryState.setLaunchModeOverride(gameId, mode);
         this.notifyLibraryChanged(true);
         return { ok: true, value: null };
+    }
+
+    private settingsError(): Result<never> | null {
+        const pauseReason = () => typeof this.settingsStore.pauseReason === "function"
+            ? this.settingsStore.pauseReason()
+            : t("errors.settingsUnavailable");
+        if (!this.saves.confirmDirectory()) return failure("io_error", pauseReason());
+        if (typeof this.settingsStore.confirmSettings === "function" && !this.settingsStore.confirmSettings()) {
+            return failure("io_error", pauseReason());
+        }
+        return null;
     }
 
     setSettings(patch: Partial<LauncherSettings>): Result<LauncherSettings> {
@@ -452,8 +547,9 @@ export class AppController {
         if (patch.liveTiles !== undefined && typeof patch.liveTiles !== "boolean") {
             return failure("invalid_argument", t("errors.invalidSettings"));
         }
+        const error = this.settingsError();
+        if (error) return error;
         const settings = this.settingsStore.update(patch);
-        nativeTheme.themeSource = settings.theme;
         this.notifyLibraryChanged(true);
         return { ok: true, value: settings };
     }
@@ -462,6 +558,8 @@ export class AppController {
         if (this.booth) {
             return failure("conflict", t("booth.errors.sessionRunning"));
         }
+        const error = this.settingsError();
+        if (error) return error;
         const merged = mergeBoothSettings(this.settingsStore.getBoothSettings(), patch);
         if (!merged) {
             return failure("invalid_argument", t("booth.errors.settingsInvalid"));
@@ -482,6 +580,8 @@ export class AppController {
                 }),
             );
         }
+        const error = this.settingsError();
+        if (error) return error;
         this.settingsStore.setBoothPin(pin);
         this.notifyLibraryChanged(true);
         return { ok: true, value: { configured: pin !== null } };
@@ -508,11 +608,14 @@ export class AppController {
         if (this.running.size > 0) {
             return failure("conflict", t("booth.errors.gameRunning"));
         }
+        const error = this.settingsError();
+        if (error) return error;
         if (!this.settingsStore.hasBoothPin()) {
             return failure("invalid_argument", t("booth.errors.pinRequired"));
         }
         if (!this.saves.isAvailable()) {
-            return failure("io_error", t("errors.saveLocationUnavailable"));
+            if (!this.saves.confirmDirectory()) return failure("io_error", this.settingsStore.pauseReason());
+            return { ok: false, error: this.saves.launcherError(new SaveStoreError("save_location_unavailable", [this.saves.directory])) };
         }
         const settings = this.settingsStore.getBoothSettings();
         const state = this.libraryState.get(game.gameId);
@@ -526,9 +629,9 @@ export class AppController {
             verifyPin: pin => this.settingsStore.verifyBoothPin(pin),
             publish: overlay => this.sendBoothOverlay(overlay),
             setMuted: muted => this.setBoothAudioMuted(muted),
-            resetGame: () => this.resetBoothGame(),
+            resetGame: nextGameId => this.resetBoothGame(nextGameId),
             exit: () => this.exitBooth(),
-            log: message => this.appendGameLog(gameId, message),
+            log: message => this.appendGameLog(this.booth?.gameId ?? gameId, message),
         });
         this.booth = session;
         try {
@@ -536,7 +639,7 @@ export class AppController {
         } catch (error) {
             this.booth = null;
             session.dispose();
-            return { ok: false, error: toLauncherError(error, t("launcher.errors.launchFailed")) };
+            return { ok: false, error: toLauncherError(error, t("launcher.errors.launchFailed"), this.saves, game.gameId) };
         }
         session.start();
         if (settings.keepScreenAwake) {
@@ -549,6 +652,12 @@ export class AppController {
             launcher.hide();
         }
         return { ok: true, value: null };
+    }
+
+    /** Called after a booth closes, so external package requests can resume. */
+    onBoothEnded(listener: () => void): () => void {
+        this.boothEndListeners.add(listener);
+        return () => this.boothEndListeners.delete(listener);
     }
 
     isBoothActive(): boolean {
@@ -592,36 +701,37 @@ export class AppController {
         return { ok: true };
     }
 
-    listSaves(gameId: string): Result<SaveSlotSummary[]> {
+    listSaves(gameId: string): SaveListResult {
+        this.saves.cancelReview?.();
         if (!this.library.get(gameId)) {
             return failure("not_found", t("errors.notInstalled"));
         }
         try {
-            return {
-                ok: true,
-                value: this.saves.get(gameId).listHeaders().map(toSlotSummary),
-            };
+            const { headers, ...status } = this.saves.listForLauncher(gameId);
+            return { ok: true, ...status, value: headers.map(toSlotSummary) };
         } catch (error) {
-            return { ok: false, error: saveError(error) };
+            return { ok: false, error: this.locationError(error, gameId) };
         }
     }
 
     readSavePreview(gameId: string, id: string): Result<string | null> {
+        if (!this.library.get(gameId)) return failure("not_found", t("errors.notInstalled"));
         try {
             return { ok: true, value: this.saves.get(gameId).readPreviewDataUrl(id) };
         } catch (error) {
-            return { ok: false, error: saveError(error) };
+            return { ok: false, error: this.saves.launcherError(error, gameId) };
         }
     }
 
     deleteSave(gameId: string, id: string): Result<{ deleted: boolean }> {
+        if (!this.library.get(gameId)) return failure("not_found", t("errors.notInstalled"));
         if (this.running.has(gameId)) {
             return failure("conflict", t("errors.gameRunningDelete"));
         }
         try {
             return { ok: true, value: { deleted: this.saves.get(gameId).delete(id) } };
         } catch (error) {
-            return { ok: false, error: saveError(error) };
+            return { ok: false, error: this.saves.launcherError(error, gameId) };
         }
     }
 
@@ -630,54 +740,79 @@ export class AppController {
         if (!game) {
             return failure("not_found", t("errors.notInstalled"));
         }
-        const defaultName = `${path.basename(this.saves.filePathFor(gameId), ".nlsave")}-${dateStamp()}.nlsave`;
-        const options = {
-            title: t("saves.dialog.exportTitle"),
-            defaultPath: path.join(this.paths.dataDir, defaultName),
-            filters: [{ name: t("saves.dialog.exportFilter"), extensions: ["nlsave"] }],
-        };
-        const result = this.launcherWindow
-            ? await dialog.showSaveDialog(this.launcherWindow, options)
-            : await dialog.showSaveDialog(options);
-        if (result.canceled || !result.filePath) {
-            return { ok: true, value: null };
-        }
+        const defaultName = `${path.basename(this.saves.filePathFor(gameId), ".nlsave")}-${dateStamp()}-${randomUUID()}.nlsave`;
         try {
-            this.saves.get(gameId).exportTo(result.filePath);
+            const consume = this.saves.get(gameId).select("export");
+            const options = {
+                title: t("saves.dialog.exportTitle"),
+                defaultPath: path.join(app.getPath("documents"), defaultName),
+                filters: [{ name: t("saves.dialog.exportFilter"), extensions: ["nlsave"] }],
+            };
+            const result = this.launcherWindow
+                ? await dialog.showSaveDialog(this.launcherWindow, options)
+                : await dialog.showSaveDialog(options);
+            if (result.canceled || !result.filePath) {
+                return { ok: true, value: null };
+            }
+            consume().exportTo(result.filePath);
             return { ok: true, value: { path: result.filePath } };
         } catch (error) {
-            return { ok: false, error: saveError(error) };
+            return { ok: false, error: this.saves.launcherError(error, gameId) };
         }
     }
 
     async importSave(gameId: string): Promise<Result<{ imported: true; slotCount: number } | null>> {
-        if (!this.library.get(gameId)) {
+        const game = this.library.get(gameId);
+        if (!game) {
             return failure("not_found", t("errors.notInstalled"));
         }
         if (this.running.has(gameId)) {
             return failure("conflict", t("errors.gameRunningImport"));
         }
-        const options: OpenDialogOptions = {
-            title: t("saves.dialog.importTitle"),
-            properties: ["openFile"],
-            filters: [{ name: t("saves.dialog.exportFilter"), extensions: ["nlsave"] }],
-        };
-        const result = this.launcherWindow
-            ? await dialog.showOpenDialog(this.launcherWindow, options)
-            : await dialog.showOpenDialog(options);
-        if (result.canceled || result.filePaths[0] === undefined) {
-            return { ok: true, value: null };
-        }
         try {
-            const summary = this.saves.get(gameId).importFrom(result.filePaths[0]);
+            const consume = this.saves.get(gameId).select("import");
+            const options: OpenDialogOptions = {
+                title: t("saves.dialog.importTitle"),
+                properties: ["openFile"],
+                filters: [{ name: t("saves.dialog.exportFilter"), extensions: ["nlsave"] }],
+            };
+            const result = this.launcherWindow
+                ? await dialog.showOpenDialog(this.launcherWindow, options)
+                : await dialog.showOpenDialog(options);
+            if (result.canceled || result.filePaths[0] === undefined) {
+                return { ok: true, value: null };
+            }
+            if (this.running.has(gameId)) {
+                return failure("conflict", t("errors.gameRunningImport"));
+            }
+            const store = consume();
+            const { incoming, current, confirm } = store.prepareImport(result.filePaths[0]);
+            const describe = (file: typeof incoming) => [
+                file.path,
+                t("saves.dialog.contents", { slots: file.slots, keys: file.persistence }),
+                t("saves.locationReview.version", { version: file.version, sha256: file.sha256.slice(0, 16) }),
+            ].join("\n");
+            const response = await this.showMessage({
+                type: "warning", title: t("saves.dialog.importTitle"),
+                message: t(current ? "saves.dialog.replaceSave" : "saves.dialog.createSave", { gameId }),
+                detail: [t("saves.candidate"), describe(incoming), "", t("saves.main"),
+                    current ? describe(current) : `${store.filePath}\n${t("saves.fileAbsent")}`].join("\n"),
+                buttons: [t(current ? "saves.dialog.replace" : "common.import"), t("common.cancel")],
+                defaultId: 1, cancelId: 1, noLink: true,
+            });
+            if (response.response !== 0) return { ok: true, value: null };
+            if (!this.library.get(gameId)) return failure("not_found", t("errors.notInstalled"));
+            if (this.running.has(gameId)) return failure("conflict", t("errors.gameRunningImport"));
+            const summary = confirm();
             this.notifyLibraryChanged(true);
             return { ok: true, value: { imported: true, slotCount: summary.count } };
         } catch (error) {
-            return { ok: false, error: saveError(error) };
+            return { ok: false, error: this.saves.launcherError(error, gameId) };
         }
     }
 
     revealSave(gameId: string): Result<null> {
+        if (!this.library.get(gameId)) return failure("not_found", t("errors.notInstalled"));
         const savePath = this.saves.filePathFor(gameId);
         if (fs.existsSync(savePath)) {
             shell.showItemInFolder(savePath);
@@ -689,9 +824,81 @@ export class AppController {
 
     revealSaveLocation(): Result<null> {
         if (!this.saves.isAvailable()) {
-            return failure("io_error", t("errors.saveLocationUnavailable"));
+            if (!this.saves.confirmDirectory()) return failure("io_error", this.settingsStore.pauseReason());
+            return { ok: false, error: this.saves.launcherError(new SaveStoreError("save_location_unavailable", [this.saves.directory])) };
         }
         void shell.openPath(this.saves.directory);
+        return { ok: true, value: null };
+    }
+
+    private locationError(error: unknown, gameId?: string) {
+        const failure = this.saves.launcherError(error, gameId);
+        if (failure.recovery && "locationReview" in failure.recovery) {
+            try { this.locationSetting(); }
+            catch { failure.recovery.locationReview = failure.recovery.locationReview === "linked" ? "both" : "settings"; }
+        }
+        return failure;
+    }
+
+    /** The settings owner supplies the durable choice. A retained configuration cannot authorize a rebind. */
+    private locationSetting(directory = this.saves.directory): string {
+        const file = this.paths.settingsFile;
+        const parent = path.dirname(file);
+        const dir = fs.lstatSync(parent, { bigint: true });
+        const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+        if (!dir.isDirectory() || fs.realpathSync(parent) !== parent || !dir.ino || (stat && (!stat.isFile() || !stat.ino || stat.nlink !== 1n))
+            || fs.readdirSync(parent).some(name => {
+                if (name.endsWith(".prior")) return true;
+                if (!name.startsWith(".cleanup-")) return false;
+                const folder = path.join(parent, name);
+                return !fs.lstatSync(folder).isDirectory() || fs.readdirSync(folder).some(item => item.endsWith(".prior"));
+            })) throw new Error(t("saves.locationReview.settings"));
+        const raw = stat ? fs.readFileSync(file, "utf8") : "{}";
+        const data = JSON.parse(raw);
+        const selected = this.settingsStore.getSavesDirectory();
+        if (!data || typeof data !== "object" || Array.isArray(data) || (data.savesDirectory ?? null) !== selected
+            || (selected ?? this.paths.savesDir) !== directory) throw new Error(t("saves.locationReview.settings"));
+        return `${dir.dev}:${dir.ino}:${stat?.dev}:${stat?.ino}:${stat?.ctimeNs}:${raw}`;
+    }
+
+    async reviewSaveLocation(gameId: string): Promise<Result<SaveLocationReview>> {
+        this.saves.cancelReview();
+        if (typeof gameId !== "string" || !isValidGameId(gameId) || !this.library.get(gameId)) return failure("not_found", t("errors.notInstalled"));
+        if (this.running.size) return failure("conflict", t("errors.saveLocationGameRunning"));
+        let setting;
+        try { setting = this.locationSetting(); }
+        catch { return failure("conflict", t("saves.locationReview.settings")); }
+        try {
+            return { ok: true, value: this.saves.beginReview(gameId, setting) };
+        } catch (error) {
+            const cause = error instanceof SaveStoreError ? `\n${this.saves.launcherError(error).message}` : "";
+            return failure("conflict", t("saves.locationReview.blocked") + cause);
+        }
+    }
+
+    cancelSaveLocation(id: string): Result<null> {
+        this.saves.cancelReview(id);
+        return { ok: true, value: null };
+    }
+
+    confirmSaveLocation(id: string): Result<null> {
+        let settings = false;
+        try {
+            if (this.running.size) {
+                this.saves.cancelReview();
+                return failure("conflict", t("errors.saveLocationGameRunning"));
+            }
+            const previous = this.saves.directory;
+            this.saves.confirmReview(id, () => {
+                settings = true;
+                const result = this.locationSetting(previous);
+                settings = false;
+                return result;
+            });
+        } catch {
+            return failure("conflict", t(settings ? "saves.locationReview.settings" : "saves.locationReview.changed"));
+        }
+        this.notifyLibraryChanged(true);
         return { ok: true, value: null };
     }
 
@@ -699,6 +906,11 @@ export class AppController {
         if (this.running.size > 0) {
             return failure("conflict", t("errors.saveLocationGameRunning"));
         }
+        const error = this.settingsError();
+        if (error) return error;
+        let recheck;
+        try { recheck = this.saves.locationDecision(); }
+        catch (error) { return { ok: false, error: this.locationError(error) }; }
         const options: OpenDialogOptions = {
             title: t("settings.saveLocationDialog"),
             properties: ["openDirectory", "createDirectory"],
@@ -711,6 +923,8 @@ export class AppController {
         if (result.canceled || target === undefined) {
             return { ok: true, value: null };
         }
+        try { recheck(); }
+        catch (error) { return { ok: false, error: this.locationError(error) }; }
         const normalized = path.normalize(target);
         return this.moveSavesTo(normalized, sameDirectory(normalized, this.paths.savesDir) ? null : normalized);
     }
@@ -718,6 +932,15 @@ export class AppController {
     async resetSaveLocation(): Promise<Result<SaveLocationChange | null>> {
         if (this.running.size > 0) {
             return failure("conflict", t("errors.saveLocationGameRunning"));
+        }
+        const error = this.settingsError();
+        if (error) return error;
+        try {
+            this.saves.checkRelocation(this.paths.savesDir);
+        } catch (error) {
+            if (error instanceof SaveStoreError) return { ok: false, error: this.locationError(error) };
+            const reason = error instanceof Error ? error.message : String(error);
+            return failure("io_error", `${t("errors.saveLocationMoveFailedDetail", { reason })} (${this.saves.directory})`);
         }
         try {
             fs.mkdirSync(this.paths.savesDir, { recursive: true });
@@ -739,6 +962,28 @@ export class AppController {
     revealDataFolder(): Result<null> {
         void shell.openPath(this.paths.dataDir);
         return { ok: true, value: null };
+    }
+
+    listGameVersions(gameId: string): Result<GameVersion[]> {
+        if (!this.library.get(gameId)) {
+            return failure("not_found", t("errors.notInstalled"));
+        }
+        return { ok: true, value: this.library.versions(gameId) };
+    }
+
+    activateGameVersion(gameId: string, installId: string): Result<{ version: string }> {
+        if (this.running.has(gameId)) {
+            return failure("conflict", t("errors.gameRunningDelete"));
+        }
+        const activated = this.library.activateVersion(gameId, installId);
+        if (!activated) {
+            return failure("not_found", t("errors.versionMissing"));
+        }
+        // Saves are shared between installed versions, but the cached store must be reopened
+        // against the switched installation before the next snapshot, read or launch.
+        this.saves.lifecycleChanged(gameId);
+        this.notifyLibraryChanged(true);
+        return { ok: true, value: activated };
     }
 
     async openExternal(url: string): Promise<Result<null>> {
@@ -786,7 +1031,8 @@ export class AppController {
             return { ok: false, error: { code: "invalid_argument", message: "Malformed request" } };
         }
         const response = await this.hostApi.dispatch(entry.context, payload.method, payload.params);
-        if (response.ok && (payload.method === "saves.write" || payload.method === "saves.delete")) {
+        if (response.ok && (payload.method === "saves.write" || payload.method === "saves.delete"
+            || payload.method === "persistence.setValue" || payload.method === "persistence.removeValue")) {
             this.notifyLibraryChanged(false);
         }
         return response;
@@ -856,21 +1102,48 @@ export class AppController {
         if (this.running.size > 0) {
             return failure("conflict", t("errors.saveLocationGameRunning"));
         }
+        const error = this.settingsError();
+        if (error) return error;
         const current = this.saves.directory;
-        if (sameDirectory(current, target)) {
-            this.settingsStore.setSavesDirectory(custom);
-            this.notifyLibraryChanged(true);
-            return { ok: true, value: { path: target, moved: 0, conflicts: 0 } };
-        }
-        const problem = checkSaveDirectory(target, [this.paths.gamesDir, this.saves.backupsDirectory]);
-        if (problem) {
-            return failure("invalid_argument", directoryProblemMessage(problem));
-        }
+        const relocationFailure = (error: unknown) => {
+            if (error instanceof SaveStoreError) return { ok: false as const, error: this.locationError(error) };
+            const reason = error instanceof Error ? error.message : String(error);
+            return failure("io_error", `${t("errors.saveLocationMoveFailedDetail", { reason })} (${current})`);
+        };
+        let committed = false;
+        const warnings: string[] = [];
+        const persist = (beforeCommit?: () => void) => {
+            try {
+                this.settingsStore.setSavesDirectory(custom, beforeCommit);
+            } catch (error) {
+                if (!(error instanceof SettingsCommittedError)) throw error;
+                // Let relocation finish preserving the old handles before reporting the error.
+                warnings.push(error.message);
+            }
+            committed = true;
+        };
+        const changedWithError = () => failure("io_error",
+            `${t("settings.saveLocationChanged")} (${target}). ${warnings.join(". ")}`);
+        try {
+            try { this.saves.checkRelocation(target); }
+            catch (error) { return relocationFailure(error); }
+            if (sameDirectory(current, target)) {
+                persist();
+                if (warnings.length) return changedWithError();
+                return { ok: true, value: { path: target, moved: 0, conflicts: 0 } };
+            }
+            const problem = checkSaveDirectory(target, [this.paths.gamesDir, this.saves.backupsDirectory]);
+            if (problem) {
+                return failure("invalid_argument", directoryProblemMessage(problem));
+            }
 
-        let plan: RelocationPlan | null = null;
-        let policy: ConflictPolicy = "keepTarget";
-        if (this.saves.isAvailable()) {
-            plan = planRelocation(current, target);
+            let recheck;
+            try { recheck = this.saves.locationDecision(); }
+            catch (error) { return relocationFailure(error); }
+            let plan: RelocationPlan;
+            try { plan = planRelocation(current, target); }
+            catch (error) { return relocationFailure(error); }
+            let policy: ConflictPolicy = "keepTarget";
             if (plan.conflicts.length > 0) {
                 const response = await this.showMessage({
                     type: "question",
@@ -890,59 +1163,86 @@ export class AppController {
                     return { ok: true, value: null };
                 }
                 policy = response.response === 1 ? "replaceTarget" : "keepTarget";
+            } else if (plan.sourceMissing) {
+                const response = await this.showMessage({
+                    type: "warning",
+                    title: t("launcher.dialog.saveUnavailable.title"),
+                    message: t("launcher.dialog.saveUnavailable.title"),
+                    detail: t("launcher.dialog.saveUnavailable.detail", { path: current }),
+                    buttons: [t("launcher.dialog.saveUnavailable.switch"), t("common.cancel")],
+                    defaultId: 0,
+                    cancelId: 1,
+                    noLink: true,
+                });
+                if (response.response === 1) {
+                    return { ok: true, value: null };
+                }
             }
-        } else {
-            const response = await this.showMessage({
-                type: "warning",
-                title: t("launcher.dialog.saveUnavailable.title"),
-                message: t("launcher.dialog.saveUnavailable.title"),
-                detail: t("launcher.dialog.saveUnavailable.detail", { path: current }),
-                buttons: [t("launcher.dialog.saveUnavailable.switch"), t("common.cancel")],
-                defaultId: 0,
-                cancelId: 1,
-                noLink: true,
-            });
-            if (response.response === 1) {
-                return { ok: true, value: null };
-            }
-        }
 
-        this.saves.closeAll();
-        let moved = 0;
-        let conflicts = 0;
-        if (plan) {
-            try {
-                ({ moved, conflicts } = relocateSaves(plan, policy, timeStamp()));
-            } catch (error) {
-                return failure("io_error", t("errors.saveLocationMoveFailedDetail", {
-                    reason: error instanceof Error ? error.message : String(error),
-                }));
+            if (this.running.size > 0) {
+                return failure("conflict", t("errors.saveLocationGameRunning"));
             }
+            if (!this.saves.confirmDirectory()) return failure("io_error", this.settingsStore.pauseReason());
+            if (current !== this.saves.directory) {
+                return failure("conflict", t("errors.saveLocationMoveFailed"));
+            }
+            try {
+                recheck();
+                this.saves.checkRelocation(target);
+            } catch (error) {
+                return relocationFailure(error);
+            }
+            this.saves.closeAll();
+            const result = relocateSaves(plan, policy, timeStamp(), beforeCommit => {
+                try {
+                    this.saves.setDirectory(target, true);
+                    persist(beforeCommit);
+                } catch (error) {
+                    this.saves.setDirectory(current, true);
+                    throw error;
+                }
+            });
+            if (warnings.length) return changedWithError();
+            return { ok: true, value: { path: target, ...result } };
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            if (committed) {
+                warnings.push(reason);
+                return changedWithError();
+            }
+            if (error instanceof SettingsUnconfirmedError) {
+                return failure("io_error", `${reason}. ${t("errors.saveLocations", { current, target })}`);
+            }
+            return failure("io_error", `${t("errors.saveLocationMoveFailedDetail", { reason })} (${current})`);
+        } finally {
+            if (committed) this.notifyLibraryChanged(true);
         }
-        this.saves.setDirectory(target);
-        this.settingsStore.setSavesDirectory(custom);
-        this.notifyLibraryChanged(true);
-        return { ok: true, value: { path: target, moved, conflicts } };
     }
 
     private describeGame(game: InstalledGame, settings: LauncherSettings): LibraryGame {
         const state = this.libraryState.get(game.gameId);
         const override = state.launchModeOverride ?? null;
         const effective = this.effectiveLaunchModeFor(game, state.launchModeOverride ?? settings.defaultLaunchMode);
+        let saveStatus;
         let saveCount = 0;
+        let saveHealth: "ok" | "corrupt" = "ok";
         let latestSaveAt: string | null = null;
         let latestSaveId: string | null = null;
         let latestLine: string | null = null;
         let latestSpeaker: string | null = null;
         try {
             const summary = this.saves.peek(game.gameId);
+            saveStatus = summary.saveStatus;
             saveCount = summary.count;
             latestSaveAt = summary.latestUpdatedAt;
             latestSaveId = summary.latestSaveId;
             latestLine = summary.latestLine;
             latestSpeaker = summary.latestSpeaker;
-        } catch {
-            // A damaged save file must not hide the game from the launcher.
+        } catch (error) {
+            // A damaged save file must not hide the game from the launcher, but it must not look
+            // like a game that never saved either.
+            saveHealth = "corrupt";
+            saveStatus = restrictedStatus(this.saves.launcherError(error, game.gameId));
         }
         const version = encodeURIComponent(game.current.installedAt);
         const icon = (variant: "tile" | "wide" | "large"): string | undefined =>
@@ -963,11 +1263,13 @@ export class AppController {
             installedAt: game.current.installedAt,
             installDir: game.installDir,
             saveFilePath: this.saves.filePathFor(game.gameId),
+            ...{ saveStatus },
             lastPlayedAt: state.lastPlayedAt ?? null,
             launchCount: state.launchCount,
             launchModeOverride: override,
             effectiveLaunchMode: effective,
             saveCount,
+            saveHealth,
             latestSaveAt,
             latestSaveId,
             latestLine,
@@ -987,12 +1289,13 @@ export class AppController {
         saveId: string | undefined,
     ): { mode: LaunchMode; saveId?: string } | null {
         if (requested === "continue") {
-            const summary = this.saves.peek(game.gameId);
-            if (summary.count === 0) {
-                return null;
+            const store = this.saves.get(game.gameId);
+            const { headers, fileState, evidence, reason } = store.listForLauncher();
+            const target = saveId === undefined ? headers[0] : headers.find(header => header.id === saveId);
+            if (!target && (fileState === "incomplete" || saveId !== undefined)) {
+                throw new SaveStoreError(reason ?? "save_slot_missing", [store.filePath], evidence);
             }
-            const target = saveId ?? summary.latestSaveId ?? undefined;
-            return { mode: "continue", ...(target ? { saveId: target } : {}) };
+            return target ? { mode: "continue", saveId: target.id } : null;
         }
         if (requested === "quickStart" && game.manifest.capabilities.quickStart === true) {
             return { mode: "quickStart" };
@@ -1014,6 +1317,7 @@ export class AppController {
         saveId?: string,
         booth: BoothSession | null = null,
     ): void {
+        this.saves.get(game.gameId).checkLaunch();
         this.server.mount(game);
         const boothActive = booth !== null;
         const launchOptions: PlayerLaunchOptions = {
@@ -1046,6 +1350,7 @@ export class AppController {
             window.setKiosk(true);
         }
         const context: GameContext = {
+            installation: installationOf(game),
             gameId: game.gameId,
             manifest: game.manifest,
             installDir: game.installDir,
@@ -1061,6 +1366,7 @@ export class AppController {
             context,
             webContentsId: window.webContents.id,
         };
+        this.saves.setRunning(game.gameId, true);
         this.running.set(game.gameId, entry);
         this.runningByWebContents.set(entry.webContentsId, entry);
 
@@ -1087,6 +1393,25 @@ export class AppController {
             }
         });
         window.webContents.on("will-attach-webview", event => event.preventDefault());
+        if (!boothActive) {
+            // A test session can open the console and reload the page without restarting the app.
+            window.webContents.on("before-input-event", (event, input) => {
+                if (input.type !== "keyDown") {
+                    return;
+                }
+                const key = input.key.toLowerCase();
+                const modified = input.control || input.meta;
+                if (input.key === "F12" || (modified && input.shift && (key === "i" || input.code === "KeyI"))) {
+                    event.preventDefault();
+                    window.webContents.toggleDevTools();
+                    return;
+                }
+                if (input.key === "F5" || (modified && key === "r")) {
+                    event.preventDefault();
+                    window.webContents.reloadIgnoringCache();
+                }
+            });
+        }
         if (boothActive) {
             window.webContents.on("before-input-event", (event, input) => {
                 if (input.type !== "keyDown") {
@@ -1176,9 +1501,10 @@ export class AppController {
             return;
         }
         const game = entry.game;
+        const options = entry.context.launchOptions;
         this.finalizeRunning(entry);
         entry.window.destroy();
-        this.openGameWindow(game, "start");
+        this.openGameWindow(game, options.mode, options.saveId);
         this.notifyLibraryChanged(true);
     }
 
@@ -1186,58 +1512,75 @@ export class AppController {
      * Replaces the booth game window. `clearData` is what an idle reset uses: the window is
      * destroyed first so the game cannot write a last save after the wipe, then the configured
      * data is removed and a fresh window opens against the same session.
+     *
+     * `nextGameId` is what a rotating booth shows after the reset. Returns the game actually
+     * opened, or null when the window could not be replaced.
      */
-    private replaceBoothWindow(options: { clearData: boolean }): void {
+    private replaceBoothWindow(options: { clearData: boolean; nextGameId?: string }): string | null {
         const booth = this.booth;
         if (!booth) {
-            return;
+            return null;
         }
-        const entry = this.running.get(booth.gameId);
-        if (!entry) {
+        const currentEntry = this.running.get(booth.gameId);
+        if (!currentEntry) {
             this.handleBoothWindowClosed();
-            return;
+            return null;
         }
-        const game = entry.game;
+        const next = options.nextGameId && options.nextGameId !== booth.gameId
+            ? this.library.get(options.nextGameId)
+            : null;
+        if (options.nextGameId && options.nextGameId !== booth.gameId && !next) {
+            this.appendGameLog(booth.gameId, `Booth queue named an uninstalled game: ${options.nextGameId}`);
+        }
+        const game = next ?? currentEntry.game;
         this.boothRestarting = true;
         try {
             this.clearBoothCrashTimer();
             this.clearBoothHangTimer();
-            this.finalizeRunning(entry);
-            entry.window.destroy();
+            this.finalizeRunning(currentEntry);
+            currentEntry.window.destroy();
             if (options.clearData) {
-                this.clearBoothData(booth);
+                // Both the game being left and the one being opened start clean: a visitor's
+                // progress must not survive the reset, on either title.
+                this.clearBoothData(booth, next ? [currentEntry.gameId, next.gameId] : [currentEntry.gameId]);
             }
             this.openGameWindow(game, "start", undefined, booth);
         } catch (error) {
             this.appendGameLog(booth.gameId, `Booth restart failed: ${describeError(error)}`);
             this.boothRestarting = false;
             this.exitBooth();
-            return;
+            return null;
         }
         this.boothRestarting = false;
+        if (next) {
+            this.libraryState.recordLaunch(next.gameId, new Date().toISOString());
+        }
         this.notifyLibraryChanged(true);
+        return game.gameId;
     }
 
-    private resetBoothGame(): void {
-        this.replaceBoothWindow({ clearData: true });
+    private resetBoothGame(nextGameId?: string): string | null {
+        return this.replaceBoothWindow({ clearData: true, ...(nextGameId ? { nextGameId } : {}) });
     }
 
     private restartBoothWindow(): void {
         this.replaceBoothWindow({ clearData: false });
     }
 
-    private clearBoothData(booth: BoothSession): void {
-        if (booth.settings.clearSaves) {
-            try {
-                this.saves.get(booth.gameId).clearAll();
-            } catch (error) {
-                this.appendGameLog(booth.gameId, `Clearing saves failed: ${describeError(error)}`);
+    private clearBoothData(booth: BoothSession, gameIds: string[]): void {
+        for (const gameId of gameIds) {
+            if (booth.settings.clearSaves) {
+                try {
+                    this.saves.get(gameId).clearAll();
+                } catch (error) {
+                    this.appendGameLog(gameId, `Clearing saves failed: ${describeError(error)}`);
+                }
             }
-        }
-        if (booth.settings.clearProgress) {
-            const game = this.library.get(booth.gameId);
-            if (game) {
-                this.progress.clear(game.installDir);
+            if (booth.settings.clearProgress) {
+                const game = this.library.get(gameId);
+                if (game) {
+                    this.progress.clear(game.installDir);
+                }
             }
         }
     }
@@ -1247,29 +1590,61 @@ export class AppController {
      * turned off the prompt opens at once, so staff still need the password to take over.
      */
     private handleRenderProcessGone(entry: RunningGame, reason: string): void {
+        if (this.quitting) {
+            return;
+        }
         const booth = this.booth;
-        if (!booth || booth.gameId !== entry.gameId || this.quitting) {
-            return;
-        }
-        this.appendGameLog(entry.gameId, `Renderer stopped (${reason}); reopening the game`);
-        this.clearBoothHangTimer();
-        if (this.boothCrashTimer !== null) {
-            return;
-        }
-        this.boothCrashTimer = setTimeout(() => {
-            this.boothCrashTimer = null;
-            if (this.booth !== booth || this.quitting) {
+        if (booth && booth.gameId === entry.gameId) {
+            this.appendGameLog(entry.gameId, `Renderer stopped (${reason}); reopening the game`);
+            this.clearBoothHangTimer();
+            if (this.boothCrashTimer !== null) {
                 return;
             }
-            this.restartBoothWindow();
-            if (this.booth !== booth) {
+            this.boothCrashTimer = setTimeout(() => {
+                this.boothCrashTimer = null;
+                if (this.booth !== booth || this.quitting) {
+                    return;
+                }
+                this.restartBoothWindow();
+                if (this.booth !== booth) {
+                    return;
+                }
+                booth.onWindowRecreated();
+                if (!booth.settings.restartOnCrash) {
+                    booth.requestExit();
+                }
+            }, 1_500);
+            return;
+        }
+
+        const options = entry.context.launchOptions;
+        const game = entry.game;
+        this.appendGameLog(game.gameId, `Renderer stopped (${reason})`);
+        void this.showMessage({
+            type: "warning",
+            title: t("game.crashed.title"),
+            message: t("game.crashed.title"),
+            detail: t("game.crashed.detail"),
+            buttons: [t("common.retry"), t("common.back")],
+            defaultId: 0,
+            cancelId: 1,
+            noLink: true,
+        }, entry.window).then(({ response }) => {
+            if (this.quitting || this.running.get(game.gameId) !== entry) {
                 return;
             }
-            booth.onWindowRecreated();
-            if (!booth.settings.restartOnCrash) {
-                booth.requestExit();
+            if (response === 0) {
+                this.finalizeRunning(entry);
+                entry.window.destroy();
+                this.openGameWindow(game, options.mode, options.saveId);
+                this.notifyLibraryChanged(true);
+                return;
             }
-        }, 1_500);
+            this.closeGameWindow(game.gameId);
+        }).catch(error => {
+            this.appendGameLog(game.gameId, `Renderer recovery prompt failed: ${describeError(error)}`);
+            this.closeGameWindow(game.gameId);
+        });
     }
 
     private handleBoothWindowClosed(): void {
@@ -1284,6 +1659,7 @@ export class AppController {
         this.clearBoothHangTimer();
         this.showLauncher();
         this.notifyLibraryChanged(true);
+        for (const listener of this.boothEndListeners) listener();
     }
 
     private exitBooth(): void {
@@ -1304,6 +1680,7 @@ export class AppController {
         }
         this.showLauncher();
         this.notifyLibraryChanged(true);
+        for (const listener of this.boothEndListeners) listener();
     }
 
     private showLauncher(): void {
@@ -1413,7 +1790,7 @@ export class AppController {
         this.running.delete(entry.gameId);
         this.runningByWebContents.delete(entry.webContentsId);
         this.server.unmount(entry.gameId);
-        this.saves.close(entry.gameId);
+        this.saves.setRunning(entry.gameId, false);
         this.notifyGameState(entry.gameId, false, null);
         this.notifyLibraryChanged(true);
     }
@@ -1498,10 +1875,12 @@ export class AppController {
         return response.response === 0;
     }
 
-    private showMessage(options: MessageBoxOptions): Promise<MessageBoxReturnValue> {
-        const window = this.launcherWindow;
-        return window && !window.isDestroyed()
-            ? dialog.showMessageBox(window, options)
+    private showMessage(
+        options: MessageBoxOptions,
+        parent: BrowserWindow | null = this.launcherWindow,
+    ): Promise<MessageBoxReturnValue> {
+        return parent && !parent.isDestroyed()
+            ? dialog.showMessageBox(parent, options)
             : dialog.showMessageBox(options);
     }
 }
@@ -1519,19 +1898,6 @@ function toSlotSummary(header: PlayerSaveHeader): SaveSlotSummary {
         reserved: header.id.startsWith("@"),
         autoSaveIndex: autoMatch?.[1] !== undefined ? Number(autoMatch[1]) : null,
     };
-}
-
-function saveError(error: unknown): { code: "io_error" | "conflict" | "unsupported" | "internal"; message: string } {
-    if (error instanceof SaveStoreError) {
-        if (error.code === "conflict") {
-            return { code: "conflict", message: error.message };
-        }
-        if (error.code === "unsupported") {
-            return { code: "unsupported", message: error.message };
-        }
-        return { code: "io_error", message: error.message };
-    }
-    return { code: "io_error", message: error instanceof Error ? error.message : t("errors.saveReadFailed") };
 }
 
 function failure(code: "invalid_argument" | "not_found" | "conflict" | "io_error" | "unsupported" | "internal", message: string) {
@@ -1611,4 +1977,8 @@ function parseBoothAction(value: unknown): BoothAction | null {
 
 function describeError(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+function installationOf(game: InstalledGame) {
+    return JSON.stringify([game.installDir, game.current.installId, game.current.installedAt, game.current.version]);
 }

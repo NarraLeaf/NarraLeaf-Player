@@ -1,10 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { t } from "../i18n";
 import { FullPage } from "../layout/MobileShell";
 import { useTouchLayout } from "../layout/touch";
 import { cn } from "./cn";
+import { useDialogLayer } from "./dialogLayer";
 
 const SIZE_CLASS = {
     sm: "max-w-[500px]",
@@ -51,29 +52,14 @@ function DesktopModal(props: {
     size?: keyof typeof SIZE_CLASS;
     bodyClassName?: string;
 }) {
+    const layerRef = useRef<HTMLDivElement | null>(null);
     const panelRef = useRef<HTMLDivElement | null>(null);
     const pressStartedOnBackdrop = useRef(false);
     const { onClose } = props;
-
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === "Escape") {
-                event.stopPropagation();
-                onClose();
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [onClose]);
-
-    useEffect(() => {
-        const previous = document.activeElement as HTMLElement | null;
-        panelRef.current?.focus();
-        return () => previous?.focus?.();
-    }, []);
+    useDialogLayer(layerRef, panelRef, onClose);
 
     return createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div ref={layerRef} className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <div
                 className="fixed inset-0 animate-fade-in bg-black/60 backdrop-blur-sm"
                 onPointerDown={() => {
@@ -103,13 +89,14 @@ function DesktopModal(props: {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="ml-auto cursor-default rounded-md p-1 transition-colors hover:bg-fill"
+                        className="nl-focus-ring ml-auto cursor-default rounded-md p-1 transition-colors hover:bg-fill"
                         aria-label={t("common.close")}
+                        data-tip={t("common.close")}
                     >
                         <X className="h-5 w-5 text-fg-muted" strokeWidth={2} />
                     </button>
                 </div>
-                <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-4 text-fg", props.bodyClassName)}>
+                <div className={cn("nl-scroll-lane min-h-0 flex-1 overflow-y-auto px-6 py-4 text-fg", props.bodyClassName)}>
                     {props.children}
                 </div>
                 {props.footer ? (

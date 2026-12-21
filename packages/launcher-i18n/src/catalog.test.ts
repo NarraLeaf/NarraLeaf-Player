@@ -47,6 +47,14 @@ describe("interface copy", () => {
             .map(([key]) => key);
         expect(offenders).toEqual([]);
     });
+
+    it("fits the Japanese quick-start label in two lines at 360px", () => {
+        // 360px viewport - 32px sheet padding - 16px gaps = three 104px buttons; px-1 leaves 96px
+        // of text width, or six 14px full-width glyphs per line.
+        const length = Array.from(ja.launcher.menu.quickStart).length;
+        expect(length).toBeGreaterThan(6);
+        expect(length).toBeLessThanOrEqual(12);
+    });
 });
 
 describe("translator", () => {
@@ -59,7 +67,7 @@ describe("translator", () => {
     it("interpolates and pluralizes", () => {
         const zhTranslator = createTranslator("zh");
         expect(zhTranslator.t("saves.slot.autoSave", { index: 2 })).toBe("自动存档 2");
-        expect(zhTranslator.tn("launcher.subtitle.games", 3)).toBe("3 个游戏");
+        expect(zhTranslator.tn("launcher.tile.saveCount", 3)).toBe("3 个存档");
         const enTranslator = createTranslator("en");
         expect(enTranslator.tn("saves.count", 1)).toBe("1 save");
         expect(enTranslator.tn("saves.count", 4)).toBe("4 saves");

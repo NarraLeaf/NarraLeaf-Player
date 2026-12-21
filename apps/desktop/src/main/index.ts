@@ -23,10 +23,18 @@ import {
     type Result,
 } from "@narraleaf/player-launcher-protocol";
 import { AppController } from "./app-controller";
+import { parsePlayerCliOptions } from "./cli-options";
 import { initMainI18n, t, tn } from "./i18n";
-import { APP_DISPLAY_NAME } from "./paths";
+import { APP_DISPLAY_NAME, configurePlayerCli, configurePlayerElectronPaths } from "./paths";
 
 app.setName(APP_DISPLAY_NAME);
+try {
+    configurePlayerCli(parsePlayerCliOptions(process.argv.slice(1)));
+    configurePlayerElectronPaths();
+} catch (error) {
+    dialog.showErrorBox(APP_DISPLAY_NAME, error instanceof Error ? error.message : String(error));
+    app.exit(1);
+}
 if (process.platform === "win32") {
     app.setAppUserModelId("cn.mewbaka.narraleaf.player");
 }
@@ -47,6 +55,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let controller: AppController | null = null;
 let launcherLoaded = false;
 const pendingPackageFiles: string[] = [];
+let packageFlush: Promise<void> | null = null;
 
 if (!hasSingleInstanceLock) {
     app.quit();
@@ -67,6 +76,7 @@ if (!hasSingleInstanceLock) {
     app.whenReady().then(async () => {
         initMainI18n(preferredLanguageTags());
         controller = new AppController(app.getVersion());
+        controller.onBoothEnded(releasePendingPackages);
         try {
             await controller.start();
         } catch (error) {
@@ -139,15 +149,13 @@ function queuePackageFile(filePath: string): void {
     pendingPackageFiles.push(resolved);
 }
 
-async function flushPendingPackages(): Promise<void> {
+function flushPendingPackages(): Promise<void> {
+    if (packageFlush) return packageFlush;
     const active = controller;
-    if (!active || pendingPackageFiles.length === 0) {
-        return;
-    }
+    if (!active) return Promise.resolve();
+    if (pendingPackageFiles.length === 0) return Promise.resolve();
     // A booth owns the screen; the import waits until the operator leaves the session.
-    if (active.isBoothActive()) {
-        return;
-    }
+    if (active.isBoothActive()) return Promise.resolve();
     if (!active.hasLauncherWindow()) {
         launcherLoaded = false;
         const window = active.createLauncherWindow();
@@ -155,15 +163,54 @@ async function flushPendingPackages(): Promise<void> {
             launcherLoaded = true;
             void flushPendingPackages();
         });
-        return;
+        return Promise.resolve();
     }
-    if (!launcherLoaded) {
-        return;
-    }
+    if (!launcherLoaded) return Promise.resolve();
     const files = pendingPackageFiles.splice(0, pendingPackageFiles.length);
     active.focusLauncher();
-    const reports = await active.installFromFiles(files);
-    reportInstallResults(active, reports);
+    packageFlush = (async () => {
+        try {
+            const reports = await active.installFromFiles(files);
+            reportInstallResults(active, reports);
+            await launchInstalledPackage(active, reports);
+        } finally {
+            packageFlush = null;
+            if (pendingPackageFiles.length > 0) void flushPendingPackages();
+        }
+    })();
+    return packageFlush;
+}
+
+/** Run queued file-open requests after a booth releases the launcher. */
+function releasePendingPackages(): void {
+    if (pendingPackageFiles.length > 0) void flushPendingPackages();
+}
+
+/**
+ * A package that arrived from outside the launcher (file association, argv, drop) is a request
+ * to play it now, not to add it to a collection. One package: open it in the default mode.
+ */
+async function launchInstalledPackage(active: AppController, reports: InstallReport[]): Promise<void> {
+    const succeeded = reports.filter((report): report is Extract<InstallReport, { ok: true }> => report.ok);
+    if (succeeded.length !== 1) {
+        return;
+    }
+    const report = succeeded[0];
+    if (!report) {
+        return;
+    }
+    try {
+        const game = active.snapshot().games.find(entry => entry.gameId === report.gameId);
+        const result = await active.launchGame({
+            gameId: report.gameId,
+            mode: game?.effectiveLaunchMode ?? "start",
+        });
+        if (!result.ok) {
+            active.toast({ kind: "error", message: result.error.message });
+        }
+    } catch (error) {
+        active.toast({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    }
 }
 
 function reportInstallResults(active: AppController, reports: InstallReport[]): void {
@@ -223,7 +270,7 @@ function registerPlayerIconProtocol(active: AppController): void {
     });
 }
 
-function registerIpc(active: AppController): void {
+export function registerIpc(active: AppController): void {
     ipcMain.on(GAME_CHANNEL.boot, (event: IpcMainEvent) => {
         event.returnValue = active.bootConfigForWebContents(event.sender.id);
     });
@@ -250,12 +297,14 @@ function registerIpc(active: AppController): void {
         }
         return active.installFromDialog();
     });
-    ipcMain.handle(LAUNCHER_CHANNEL.installPaths, (event: IpcMainInvokeEvent, paths: unknown) => {
+    ipcMain.handle(LAUNCHER_CHANNEL.installPaths, async (event: IpcMainInvokeEvent, paths: unknown) => {
         if (!active.isLauncherSender(event)) {
             return [];
         }
         const list = Array.isArray(paths) ? paths.filter((value): value is string => typeof value === "string") : [];
-        return active.installFromFiles(list);
+        const reports = await active.installFromFiles(list);
+        void launchInstalledPackage(active, reports);
+        return reports;
     });
     ipcMain.handle(LAUNCHER_CHANNEL.removeGame,
         resultHandler(active, (event, gameId: unknown) => active.removeGame(requireString(gameId))));
@@ -280,6 +329,12 @@ function registerIpc(active: AppController): void {
         resultHandler(active, () => active.resetSaveLocation()));
     ipcMain.handle(LAUNCHER_CHANNEL.revealSaveLocation,
         resultHandler(active, () => active.revealSaveLocation()));
+    ipcMain.handle(LAUNCHER_CHANNEL.reviewSaveLocation,
+        resultHandler(active, (event, gameId: unknown) => active.reviewSaveLocation(requireString(gameId))));
+    ipcMain.handle(LAUNCHER_CHANNEL.confirmSaveLocation,
+        resultHandler(active, (event, id: unknown) => active.confirmSaveLocation(requireString(id))));
+    ipcMain.handle(LAUNCHER_CHANNEL.cancelSaveLocation,
+        resultHandler(active, (event, id: unknown) => active.cancelSaveLocation(requireString(id))));
     ipcMain.handle(LAUNCHER_CHANNEL.listSaves,
         resultHandler(active, (event, gameId: unknown) => active.listSaves(requireString(gameId))));
     ipcMain.handle(LAUNCHER_CHANNEL.readSavePreview,
@@ -298,6 +353,11 @@ function registerIpc(active: AppController): void {
         resultHandler(active, (event, gameId: unknown) => active.revealGameFolder(requireString(gameId))));
     ipcMain.handle(LAUNCHER_CHANNEL.revealDataFolder,
         resultHandler(active, () => active.revealDataFolder()));
+    ipcMain.handle(LAUNCHER_CHANNEL.listGameVersions,
+        resultHandler(active, (event, gameId: unknown) => active.listGameVersions(requireString(gameId))));
+    ipcMain.handle(LAUNCHER_CHANNEL.activateGameVersion,
+        resultHandler(active, (event, gameId: unknown, installId: unknown) =>
+            active.activateGameVersion(requireString(gameId), requireString(installId))));
     ipcMain.handle(LAUNCHER_CHANNEL.openExternal,
         resultHandler(active, (event, url: unknown) => active.openExternal(requireString(url))));
 }

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
     extractPlayerPackage,
     readPlayerPackage,
@@ -17,12 +17,15 @@ import {
     type PlayerGameManifest,
 } from "@narraleaf/player-protocol";
 import type {
+    GameVersion,
     InstallAction,
     InstallReport,
     LauncherError,
 } from "@narraleaf/player-launcher-protocol";
 import type { PlayerPaths } from "./paths";
 import { t } from "./i18n";
+import { saveError, SaveStoreError } from "./save-errors";
+import type { SaveStoreRegistry } from "./save-store";
 import { writeJsonFileAtomic } from "./state";
 
 /**
@@ -58,6 +61,19 @@ export type InstallSigner = {
     fingerprint: string;
 };
 
+/** One entry in `versions.json`: an extracted version kept for a quick switch back. */
+type VersionRecord = {
+    installId: string;
+    version: string;
+    installedAt: string;
+    packageName: string;
+    packageBytes: number;
+    signer: InstallSigner | null;
+};
+
+/** Versions kept per game, the live one included. Older ones are pruned on install. */
+const VERSION_RETENTION = 5;
+
 /**
  * How the incoming package's signature relates to the installed one's.
  * - `same`: both signed by one key.
@@ -69,6 +85,12 @@ export type InstallSigner = {
 export type SignatureChange = "same" | "added" | "changed" | "removed" | "none";
 
 export type InstallGameFacts = { title: string; author: string; version: string };
+
+type PackageSnapshot = {
+    directory: string;
+    path: string;
+    sha256: string;
+};
 
 export type InstalledGame = {
     gameId: string;
@@ -166,9 +188,54 @@ export class GameLibrary {
                 error: { code: "invalid_argument", message: t("errors.choosePackage") },
             };
         }
+        let snapshot: PackageSnapshot;
+        try {
+            snapshot = await this.preparePackageSnapshot(file);
+        } catch (error) {
+            return { ok: false, file, error: toLauncherError(error, t("errors.readPackage")) };
+        }
+        try {
+            return await this.installSnapshot(file, snapshot, prompts);
+        } finally {
+            fs.rmSync(snapshot.directory, { recursive: true, force: true });
+        }
+    }
+
+    /**
+     * Copy the package before showing any prompt. The private copy is what gets read, judged by
+     * the player and extracted, so the bytes cannot change between those steps. The original path
+     * is hashed again after the prompt to make a swap visible instead of silently installing the
+     * approved copy under a changed source file.
+     */
+    private async preparePackageSnapshot(file: string): Promise<PackageSnapshot> {
+        const sourceDigest = await fileDigest(file);
+        const directory = fs.mkdtempSync(path.join(this.paths.dataDir, ".package-"));
+        const snapshotPath = path.join(directory, `package${PLAYER_PACKAGE_EXTENSION}`);
+        try {
+            fs.copyFileSync(
+                file,
+                snapshotPath,
+                fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+            );
+            const snapshotDigest = await fileDigest(snapshotPath);
+            if (snapshotDigest !== sourceDigest) {
+                throw packageChangedError();
+            }
+            return { directory, path: snapshotPath, sha256: snapshotDigest };
+        } catch (error) {
+            fs.rmSync(directory, { recursive: true, force: true });
+            throw error;
+        }
+    }
+
+    private async installSnapshot(
+        file: string,
+        snapshot: PackageSnapshot,
+        prompts: InstallPrompts,
+    ): Promise<InstallReport> {
         let read: PlayerPackageReadResult;
         try {
-            read = await readPlayerPackage(file);
+            read = await readPlayerPackage(snapshot.path);
         } catch (error) {
             return { ok: false, file, error: toLauncherError(error, t("errors.readPackage")) };
         }
@@ -237,20 +304,31 @@ export class GameLibrary {
             }
         }
 
+        const confirmedDigest = await fileDigest(file).catch(() => null);
+        if (confirmedDigest !== snapshot.sha256) {
+            return {
+                ok: false,
+                file,
+                error: toLauncherError(packageChangedError(), t("errors.installFailed")),
+            };
+        }
+
         const versionsDir = path.join(gameDir, "versions");
         const installId = uniqueInstallId(read.manifest.version);
         const finalDir = path.join(versionsDir, installId);
         const stagingDir = path.join(versionsDir, `.staging-${randomUUID()}`);
         try {
             fs.mkdirSync(versionsDir, { recursive: true });
-            const extracted = await extractPlayerPackage(file, stagingDir, { verify: true });
+            const extracted = await extractPlayerPackage(snapshot.path, stagingDir, { verify: true });
             // The prompts above judged the package `readPlayerPackage` saw; a file replaced while a
-            // dialog was open must not install under that judgement. The whole identity is compared,
-            // not just the key: a publisher's own key signs every game it publishes, so a key match
-            // alone would let one of its packages replace another after the player said yes.
+            // dialog was open must not install under that judgement. The snapshot closes the
+            // extraction-time race, and this final comparison keeps future format readers honest.
             if (extracted.gameId !== read.manifest.gameId
-                || (extracted.signer?.publicKey ?? null) !== (signer?.publicKey ?? null)) {
-                throw new PackageError("bad_signature", "The package changed during installation");
+                || extracted.gameId !== read.index.gameId
+                || (extracted.signer?.publicKey ?? null) !== (signer?.publicKey ?? null)
+                || extracted.extractedCount !== read.index.files.length
+                || extracted.extractedBytes !== read.bodyLength) {
+                throw packageChangedError();
             }
             fs.renameSync(stagingDir, finalDir);
         } catch (error) {
@@ -275,6 +353,7 @@ export class GameLibrary {
             fs.rmSync(finalDir, { recursive: true, force: true });
             return { ok: false, file, error: toLauncherError(error, t("errors.recordFailed")) };
         }
+        this.rememberVersion(gameDir, current);
 
         const action: InstallAction = existing
             ? existing.manifest.version === read.manifest.version ? "reinstalled" : "updated"
@@ -301,6 +380,7 @@ export class GameLibrary {
     /** Delete every version directory other than the one `current.json` points at. */
     cleanupOldVersions(): void {
         for (const game of this.list()) {
+            const keep = new Set([game.current.installId, ...this.versionRecords(game.gameDir).map(record => record.installId)]);
             const versionsDir = path.join(game.gameDir, "versions");
             let entries: fs.Dirent[];
             try {
@@ -309,7 +389,7 @@ export class GameLibrary {
                 continue;
             }
             for (const entry of entries) {
-                if (!entry.isDirectory() || entry.name === game.current.installId) {
+                if (!entry.isDirectory() || keep.has(entry.name)) {
                     continue;
                 }
                 if (!entry.name.startsWith(".staging-") && !isSafeInstallId(entry.name)) {
@@ -322,6 +402,80 @@ export class GameLibrary {
                 }
             }
         }
+    }
+
+    /**
+     * Every version kept for a game, newest first. The live one comes from `current.json`; the
+     * rest are the extracted directories `versions.json` remembers, so a quick test can go back
+     * to the build it replaced.
+     */
+    versions(gameId: string): GameVersion[] {
+        const game = this.get(gameId);
+        if (!game) {
+            return [];
+        }
+        const records = new Map<string, VersionRecord>();
+        for (const record of this.versionRecords(game.gameDir)) {
+            records.set(record.installId, record);
+        }
+        records.set(game.current.installId, {
+            installId: game.current.installId,
+            version: game.current.version,
+            installedAt: game.current.installedAt,
+            packageName: game.current.packageName,
+            packageBytes: game.current.packageBytes,
+            signer: game.current.signer,
+        });
+        const versions: GameVersion[] = [];
+        for (const record of records.values()) {
+            const dir = path.join(game.gameDir, "versions", record.installId);
+            if (record.installId !== game.current.installId && !fs.existsSync(path.join(dir, "manifest.json"))) {
+                continue;
+            }
+            versions.push({
+                installId: record.installId,
+                version: record.version,
+                installedAt: record.installedAt,
+                active: record.installId === game.current.installId,
+                signer: record.signer ? { fingerprint: record.signer.fingerprint } : null,
+            });
+        }
+        return versions.sort((left, right) => right.installedAt.localeCompare(left.installedAt));
+    }
+
+    /** Makes an already extracted version live again. Saves are not touched. */
+    activateVersion(gameId: string, installId: string): { version: string } | null {
+        const game = this.get(gameId);
+        if (!game || !isSafeInstallId(installId)) {
+            return null;
+        }
+        const record = this.versionRecords(game.gameDir).find(entry => entry.installId === installId);
+        if (!record) {
+            return null;
+        }
+        const installDir = path.join(game.gameDir, "versions", installId);
+        let manifest: PlayerGameManifest;
+        try {
+            manifest = parsePlayerGameManifest(
+                JSON.parse(fs.readFileSync(path.join(installDir, "manifest.json"), "utf-8")),
+            );
+        } catch {
+            return null;
+        }
+        if (manifest.gameId !== gameId) {
+            return null;
+        }
+        const current: CurrentInstall = {
+            ...game.current,
+            version: record.version,
+            installId,
+            installedAt: record.installedAt,
+            packageName: record.packageName,
+            packageBytes: record.packageBytes,
+            signer: record.signer,
+        };
+        writeJsonFileAtomic(path.join(game.gameDir, "current.json"), current);
+        return { version: record.version };
     }
 
     iconFile(gameId: string, variant: IconVariant): string | null {
@@ -362,13 +516,78 @@ export class GameLibrary {
         return path.join(this.paths.gamesDir, gameStorageKey(gameId));
     }
 
-    private read(gameDir: string): InstalledGame | null {
-        let current: CurrentInstall;
+    /**
+     * Adds the installed version to `versions.json` and drops the oldest entries past the
+     * retention limit. A failed write only costs a rollback target, never the install itself.
+     */
+    private rememberVersion(gameDir: string, current: CurrentInstall): void {
+        const records = this.versionRecords(gameDir).filter(record => record.installId !== current.installId);
+        records.unshift({
+            installId: current.installId,
+            version: current.version,
+            installedAt: current.installedAt,
+            packageName: current.packageName,
+            packageBytes: current.packageBytes,
+            signer: current.signer,
+        });
         try {
-            current = parseCurrentInstall(fs.readFileSync(path.join(gameDir, "current.json"), "utf-8"));
+            writeJsonFileAtomic(path.join(gameDir, "versions.json"), {
+                schemaVersion: 1,
+                versions: records.slice(0, VERSION_RETENTION),
+            });
         } catch {
-            return null;
+            // Rollback is a convenience; the installed game is already live.
         }
+    }
+
+    private versionRecords(gameDir: string): VersionRecord[] {
+        let raw: unknown;
+        try {
+            raw = JSON.parse(fs.readFileSync(path.join(gameDir, "versions.json"), "utf-8"));
+        } catch {
+            return [];
+        }
+        const list = raw && typeof raw === "object" ? (raw as { versions?: unknown }).versions : undefined;
+        if (!Array.isArray(list)) {
+            return [];
+        }
+        const records: VersionRecord[] = [];
+        for (const entry of list) {
+            if (!entry || typeof entry !== "object") {
+                continue;
+            }
+            const record = entry as Record<string, unknown>;
+            if (typeof record.installId !== "string"
+                || !isSafeInstallId(record.installId)
+                || typeof record.version !== "string"
+                || typeof record.installedAt !== "string") {
+                continue;
+            }
+            records.push({
+                installId: record.installId,
+                version: record.version,
+                installedAt: record.installedAt,
+                packageName: typeof record.packageName === "string" ? record.packageName : "",
+                packageBytes: typeof record.packageBytes === "number" ? record.packageBytes : 0,
+                signer: parseSigner(record.signer),
+            });
+        }
+        return records;
+    }
+
+    private read(gameDir: string): InstalledGame | null {
+        const currentPath = path.join(gameDir, "current.json");
+        try {
+            return this.readCurrent(gameDir, parseCurrentInstall(fs.readFileSync(currentPath, "utf-8")));
+        } catch {
+            // A torn pointer is recoverable when the extracted versions are still intact. Keep the
+            // unreadable pointer for diagnosis, rebuild it from a complete manifest, and expose the
+            // recovered install rather than making the game disappear from the library.
+            return this.recoverCurrent(gameDir);
+        }
+    }
+
+    private readCurrent(gameDir: string, current: CurrentInstall): InstalledGame | null {
         const installDir = path.resolve(gameDir, "versions", current.installId);
         const root = path.resolve(gameDir, "versions");
         if (!installDir.startsWith(`${root}${path.sep}`)) {
@@ -385,6 +604,54 @@ export class GameLibrary {
         } catch {
             return null;
         }
+    }
+
+    private recoverCurrent(gameDir: string): InstalledGame | null {
+        const currentPath = path.join(gameDir, "current.json");
+        const versionsDir = path.join(gameDir, "versions");
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(versionsDir, { withFileTypes: true });
+        } catch {
+            return null;
+        }
+        const candidates: { current: CurrentInstall; game: InstalledGame; mtime: number }[] = [];
+        for (const entry of entries) {
+            if (!entry.isDirectory() || !isSafeInstallId(entry.name) || entry.name.startsWith(".staging-")) continue;
+            const installDir = path.join(versionsDir, entry.name);
+            try {
+                const manifest = parsePlayerGameManifest(
+                    JSON.parse(fs.readFileSync(path.join(installDir, "manifest.json"), "utf-8")),
+                );
+                const stat = fs.statSync(path.join(installDir, "manifest.json"));
+                const current: CurrentInstall = {
+                    schemaVersion: 1,
+                    gameId: manifest.gameId,
+                    version: manifest.version,
+                    installId: entry.name,
+                    installedAt: stat.mtime.toISOString(),
+                    packageName: "",
+                    packageBytes: 0,
+                    signer: null,
+                };
+                candidates.push({ current, game: { gameId: manifest.gameId, gameDir, installDir, current, manifest }, mtime: stat.mtimeMs });
+            } catch {
+                // An incomplete extraction cannot be used as a recovery source.
+            }
+        }
+        candidates.sort((a, b) => b.mtime - a.mtime);
+        const recovered = candidates[0]?.game;
+        if (!recovered) return null;
+        try {
+            if (fs.existsSync(currentPath)) {
+                const backup = path.join(gameDir, `current.json.corrupt-${Date.now()}`);
+                fs.copyFileSync(currentPath, backup, fs.constants.COPYFILE_EXCL);
+            }
+            writeJsonFileAtomic(currentPath, recovered.current);
+        } catch {
+            // The recovered in-memory view still lets the user launch or reinstall.
+        }
+        return recovered;
     }
 }
 
@@ -447,7 +714,21 @@ function uniqueInstallId(version: string): string {
     return `${slug}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
 }
 
-export function toLauncherError(error: unknown, fallback: string): LauncherError {
+async function fileDigest(file: string): Promise<string> {
+    const hash = createHash("sha256");
+    for await (const chunk of fs.createReadStream(file)) {
+        hash.update(chunk as Buffer);
+    }
+    return hash.digest("hex");
+}
+
+function packageChangedError(): PackageError {
+    return new PackageError("bad_signature", "The package changed during installation");
+}
+
+export function toLauncherError(error: unknown, fallback: string,
+    saves?: Pick<SaveStoreRegistry, "launcherError">, gameId?: string): LauncherError {
+    if (error instanceof SaveStoreError) return saves?.launcherError(error, gameId) ?? saveError(error);
     if (error instanceof PackageError) {
         if (error.code === "unsupported_version") {
             return { code: "unsupported", message: t("errors.newerPlayer") };

@@ -6,6 +6,7 @@ import type {
     Result,
     SaveLocationChange,
 } from "@narraleaf/player-launcher-protocol";
+import { saveError } from "../saveStatus";
 import { getLauncher } from "../api";
 import { t, tn } from "../i18n";
 import { Button, InfoField, Select, Switch, TEXT } from "../ui/controls";
@@ -37,7 +38,7 @@ export function SettingsPage(props: {
     }
 
     return (
-        <div className="h-full overflow-y-auto">
+        <div className="nl-scroll-lane h-full overflow-y-auto">
             <div className="mx-auto max-w-3xl px-6 pb-10 pt-4">
                 <div className="mb-2 border-b border-edge px-2 pb-2">
                     <h1 className={cn("m-0", TEXT.title)}>{t("settings.title")}</h1>
@@ -96,8 +97,8 @@ export function SettingsPage(props: {
                     <SettingRow
                         label={t("settings.dataLocation")}
                         description={t("settings.dataLocationHelp")}
-                        note={snapshot.portable ? t("settings.portableNote") : undefined}
-                        below={<code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-muted">{snapshot.dataDir}</code>}
+                        hint={snapshot.portable ? t("settings.portableNote") : undefined}
+                        below={<code className="nl-selectable-text mt-2 line-clamp-2 break-words font-mono text-xs text-fg-muted" data-tip={snapshot.dataDir}>{snapshot.dataDir}</code>}
                     >
                         {snapshot.features.revealInFileManager ? (
                             <Button
@@ -116,6 +117,7 @@ export function SettingsPage(props: {
                             </Button>
                         ) : null}
                     </SettingRow>
+                    <SaveNoticeHistory snapshot={snapshot} />
                     {snapshot.saveLocation.changeable ? (
                         <SaveLocationRow snapshot={snapshot} notify={props.notify} onChanged={props.onChanged} />
                     ) : null}
@@ -143,15 +145,23 @@ function SaveLocationRow(props: {
     onChanged: () => void;
 }) {
     const location = props.snapshot.saveLocation;
+    const [diagnostics, setDiagnostics] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
     const running = props.snapshot.runningGameIds.length > 0;
 
     const run = async (action: () => Promise<Result<SaveLocationChange | null>>): Promise<void> => {
         setBusy(true);
+        setDiagnostics([]);
         try {
             const result = await action();
             if (!result.ok) {
-                props.notify("error", result.error.message);
+                const notice = saveError(result.error);
+                const mode = result.error.recovery?.locationReview;
+                setDiagnostics([notice.message, ...notice.details,
+                    ...(mode === "both" || mode === "settings" ? [t("saves.locationReview.settings")] : []),
+                    ...(mode === "both" || mode === "linked" ? [t("saves.locationReview.linked")] : []),
+                    ...(mode === "current" ? [t("saves.locationReview.guide")] : [])]);
+                props.notify("error", notice.message);
             } else if (result.value) {
                 props.notify(
                     "success",
@@ -180,7 +190,12 @@ function SaveLocationRow(props: {
                 // Says why the buttons below are disabled.
                 ...(running ? [t("errors.saveLocationGameRunning")] : []),
             ]}
-            below={<code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-muted">{location.path}</code>}
+            below={<>
+                <code className="nl-selectable-text mt-2 block break-words font-mono text-xs text-fg-muted">{location.path}</code>
+                {diagnostics.length > 0 && <div role="alert" className="nl-selectable-text mt-2 whitespace-pre-wrap break-words text-sm text-danger">
+                    {diagnostics.join("\n")}
+                </div>}
+            </>}
         >
             <Button
                 size="md"
@@ -291,8 +306,8 @@ function TouchSettings(props: {
                 <div className="px-4 py-3">
                     <div className="text-base text-fg">{t("settings.dataLocation")}</div>
                     <div className="mt-0.5 text-sm text-fg-muted">{t("settings.dataLocationHelp")}</div>
-                    {snapshot.portable ? <div className="mt-0.5 text-sm text-warning">{t("settings.portableNote")}</div> : null}
-                    <code className="nl-selectable-text mt-2 block break-all font-mono text-xs text-fg-subtle">{snapshot.dataDir}</code>
+                    {snapshot.portable ? <div className="mt-0.5 text-sm text-fg-muted">{t("settings.portableNote")}</div> : null}
+                    <code className="nl-selectable-text mt-2 line-clamp-2 break-words font-mono text-xs text-fg-subtle" data-tip={snapshot.dataDir}>{snapshot.dataDir}</code>
                     {snapshot.features.revealInFileManager ? (
                         <Button
                             className="mt-3"
@@ -308,6 +323,7 @@ function TouchSettings(props: {
                         </Button>
                     ) : null}
                 </div>
+                <SaveNoticeHistory snapshot={snapshot} />
                 {snapshot.saveLocation.changeable ? (
                     <div className="px-2">
                         <SaveLocationRow snapshot={snapshot} notify={props.notify} onChanged={props.onChanged} />
@@ -340,7 +356,7 @@ function TouchSettings(props: {
 function TouchSection(props: { title: string; children: ReactNode }) {
     return (
         <section className="border-b border-edge-subtle py-2 last:border-b-0">
-            <h2 className="m-0 px-4 pb-1 pt-3 text-sm font-medium text-primary">{props.title}</h2>
+            <h2 className={cn("m-0 px-4 pb-1 pt-3", TEXT.section)}>{props.title}</h2>
             {props.children}
         </section>
     );
@@ -365,7 +381,11 @@ function TouchRow(props: { label: string; value?: string; onClick?: () => void; 
         <div
             role={props.trailing ? undefined : "button"}
             tabIndex={props.trailing ? undefined : 0}
-            className="flex min-h-14 cursor-default items-center gap-4 px-4 py-3 transition-colors active:bg-fill"
+            className={cn(
+                "flex min-h-14 cursor-default items-center gap-4 px-4 py-3 transition-colors active:bg-fill",
+                // A row holding a switch is not itself focusable: the switch is.
+                !props.trailing && "nl-focus-ring",
+            )}
             onClick={event => {
                 if (event.target instanceof Element && event.target.closest("[role=switch]")) {
                     return;
@@ -397,4 +417,19 @@ function platformName(platform: LauncherSnapshot["platform"]): string {
         default:
             return "Linux";
     }
+}
+
+export function SaveNoticeHistory({ snapshot }: { snapshot: Pick<LauncherSnapshot, "saveRecoveryNotices"> }) {
+    const notices = snapshot.saveRecoveryNotices;
+    if (!notices?.length) return null;
+    return (
+        <details className="px-2 py-3 text-sm">
+            <summary className="nl-focus-ring cursor-pointer">{t("saves.recovery.history")}</summary>
+            <ol className="nl-selectable-text list-decimal space-y-2 whitespace-pre-wrap break-words pl-5 pt-2">
+                {notices.map((item, index) => (
+                    <li key={index} className={item.kind === "error" ? "text-danger" : undefined}>{item.message}</li>
+                ))}
+            </ol>
+        </details>
+    );
 }

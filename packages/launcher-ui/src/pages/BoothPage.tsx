@@ -1,13 +1,13 @@
 import { useState } from "react";
 import {
+    ArrowDown,
+    ArrowUp,
     KeyRound,
     Lock,
-    MonitorCog,
     Play,
     Presentation,
-    TimerReset,
+    Trash2,
     TriangleAlert,
-    Volume2,
 } from "lucide-react";
 import {
     BOOTH_LIMITS,
@@ -16,8 +16,8 @@ import {
     type LauncherSnapshot,
 } from "@narraleaf/player-launcher-protocol";
 import { getLauncher } from "../api";
-import { t } from "../i18n";
-import { Badge, Button, Input, Select, Switch, TEXT } from "../ui/controls";
+import { t, tn } from "../i18n";
+import { Badge, Button, IconButton, Input, Select, Switch, TEXT } from "../ui/controls";
 import { cn } from "../ui/cn";
 import { Modal } from "../ui/Modal";
 import { Section, SettingRow } from "./settings-layout";
@@ -44,8 +44,10 @@ export function BoothPage(props: {
     const settings = booth.settings;
     const games = snapshot.games;
     const [pinDialog, setPinDialog] = useState(false);
+    const [removeDialog, setRemoveDialog] = useState(false);
     const [gameId, setGameId] = useState(() => games[0]?.gameId ?? "");
     const selectedGameId = games.some(game => game.gameId === gameId) ? gameId : games[0]?.gameId ?? "";
+    const queueStartId = settings.queue.find(id => games.some(game => game.gameId === id)) ?? selectedGameId;
     const active = booth.active;
     const activeGame = games.find(game => game.gameId === booth.gameId) ?? null;
     const otherRunning = !active && snapshot.runningGameIds.length > 0;
@@ -65,31 +67,53 @@ export function BoothPage(props: {
     };
     const warningLabel = (seconds: number): string => t("settings.booth.warningSeconds", { count: seconds });
 
-    const chips: string[] = [];
+    const summaryParts: string[] = [];
     if (settings.idleTimeoutSeconds <= 0) {
-        chips.push(t("settings.booth.summaryNoReset"));
+        summaryParts.push(t("settings.booth.summaryNoReset"));
     } else {
-        chips.push(t("settings.booth.summaryIdle", { timeout: idleLabel(settings.idleTimeoutSeconds) }));
-        chips.push(t("settings.booth.summaryWarning", { warning: warningLabel(settings.warningSeconds) }));
+        summaryParts.push(t("settings.booth.summaryIdle", { timeout: idleLabel(settings.idleTimeoutSeconds) }));
+        summaryParts.push(t("settings.booth.summaryWarning", { warning: warningLabel(settings.warningSeconds) }));
     }
     if (settings.clearSaves) {
-        chips.push(t("settings.booth.summaryClearSaves"));
+        summaryParts.push(t("settings.booth.summaryClearSaves"));
     }
     if (settings.clearProgress) {
-        chips.push(t("settings.booth.summaryClearProgress"));
+        summaryParts.push(t("settings.booth.summaryClearProgress"));
     }
     if (settings.audio.alwaysMuted) {
-        chips.push(t("settings.booth.alwaysMuted"));
+        summaryParts.push(t("settings.booth.summaryAlwaysMuted"));
     } else if (settings.audio.muteUntilInput) {
-        chips.push(t("settings.booth.summaryMuted"));
+        summaryParts.push(t("settings.booth.summaryMuted"));
     }
+    const summary = summaryParts.join(t("settings.booth.summarySeparator"));
+    const queue = settings.queue;
+    const queueEntries = queue
+        .map((gameId, index) => ({ gameId, index, game: games.find(entry => entry.gameId === gameId) ?? null }))
+        .filter(entry => entry.game !== null);
+    const queueAddable = games.filter(game => !queue.includes(game.gameId));
+
+    const applyQueue = (next: string[]): void => {
+        void props.onUpdate({ queue: next });
+    };
+    const moveQueueEntry = (index: number, delta: number): void => {
+        const target = index + delta;
+        if (target < 0 || target >= queue.length) {
+            return;
+        }
+        const next = [...queue];
+        const [entry] = next.splice(index, 1);
+        if (entry) {
+            next.splice(target, 0, entry);
+        }
+        applyQueue(next);
+    };
 
     const startBooth = async (): Promise<void> => {
         if (!selectedGameId) {
             return;
         }
         try {
-            const result = await getLauncher().startBooth(selectedGameId);
+            const result = await getLauncher().startBooth(queueStartId);
             if (!result.ok) {
                 props.notify("error", result.error.message);
             }
@@ -113,7 +137,7 @@ export function BoothPage(props: {
     );
 
     return (
-        <div className="h-full overflow-y-auto">
+        <div className="nl-scroll-lane h-full overflow-y-auto">
             <div className="mx-auto max-w-3xl px-6 pb-10 pt-4">
                 <div className="mb-4 border-b border-edge px-2 pb-2">
                     <h1 className={cn("m-0", TEXT.title)}>{t("settings.booth.title")}</h1>
@@ -122,14 +146,10 @@ export function BoothPage(props: {
 
                 <div
                     className={cn(
-                        "relative overflow-hidden rounded-lg border px-5 py-4",
+                        "relative overflow-hidden rounded-md border px-5 py-4",
                         active ? "border-success/25 bg-success/[0.04]" : "border-edge bg-surface-raised",
                     )}
                 >
-                    <div
-                        aria-hidden
-                        className="pointer-events-none absolute -right-24 -top-28 h-64 w-64 rounded-full bg-primary/10 blur-3xl"
-                    />
                     <div className="relative flex flex-wrap items-start gap-4">
                         <div
                             className={cn(
@@ -143,19 +163,11 @@ export function BoothPage(props: {
                         </div>
 
                         <div className="min-w-0 flex-1 basis-60">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-base font-semibold text-fg">
-                                    {active
-                                        ? t("settings.booth.stateRunning")
-                                        : t("settings.booth.stateReady")}
-                                </span>
-                                <Badge tone={booth.pinConfigured ? "success" : "warning"}>
-                                    <KeyRound className="h-3 w-3" aria-hidden />
-                                    {booth.pinConfigured
-                                        ? t("settings.booth.passwordSet")
-                                        : t("settings.booth.passwordUnset")}
-                                </Badge>
-                            </div>
+                            <span className={TEXT.section}>
+                                {active
+                                    ? t("settings.booth.stateRunning")
+                                    : t("settings.booth.stateReady")}
+                            </span>
                             <p className="m-0 mt-1 text-xs leading-relaxed text-fg-muted">
                                 {active
                                     ? activeGame
@@ -163,16 +175,7 @@ export function BoothPage(props: {
                                         : t("settings.booth.stateRunning")
                                     : t("settings.booth.startHelp", { chord })}
                             </p>
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                                {chips.map(chip => (
-                                    <span
-                                        key={chip}
-                                        className="rounded-md border border-edge bg-fill-subtle px-1.5 py-0.5 text-2xs text-fg-muted"
-                                    >
-                                        {chip}
-                                    </span>
-                                ))}
-                            </div>
+                            <p className={cn("m-0 mt-2 leading-relaxed", TEXT.meta)}>{summary}</p>
                         </div>
 
                         <div className="flex w-56 max-w-full shrink-0 flex-col gap-2">
@@ -191,9 +194,9 @@ export function BoothPage(props: {
                             ) : (
                                 <>
                                     <Select
-                                        value={selectedGameId}
+                                        value={queueStartId}
                                         aria-label={t("settings.booth.game")}
-                                        disabled={otherRunning}
+                                        disabled={otherRunning || queueEntries.length > 0}
                                         onChange={event => setGameId(event.target.value)}
                                     >
                                         {games.map(game => (
@@ -201,7 +204,7 @@ export function BoothPage(props: {
                                         ))}
                                     </Select>
                                     <Button
-                                        size="lg"
+                                        size="md"
                                         variant="primary"
                                         fullWidth
                                         disabled={!booth.pinConfigured || otherRunning}
@@ -214,16 +217,6 @@ export function BoothPage(props: {
                             )}
                         </div>
                     </div>
-
-                    {!active && !booth.pinConfigured ? (
-                        <div className="relative mt-3 flex flex-wrap items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                            <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden />
-                            <span className="min-w-0 flex-1">{t("settings.booth.pinRequiredHint")}</span>
-                            <Button size="sm" variant="secondary" onClick={() => setPinDialog(true)}>
-                                {t("settings.booth.passwordSetAction")}
-                            </Button>
-                        </div>
-                    ) : null}
 
                     {otherRunning ? (
                         <div className="relative mt-3 flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
@@ -241,7 +234,7 @@ export function BoothPage(props: {
                     </div>
                 ) : null}
 
-                <Section className="pt-2" title={t("settings.booth.groupAccess")} icon={<KeyRound className="h-4 w-4" />}>
+                <Section className="pt-2" title={t("settings.booth.groupAccess")}>
                     <SettingRow
                         label={t("settings.booth.password")}
                         labelAddon={
@@ -270,11 +263,7 @@ export function BoothPage(props: {
                                     variant="ghost"
                                     className="shrink-0 text-danger hover:bg-danger/10 hover:text-danger"
                                     disabled={locked}
-                                    onClick={async () => {
-                                        if (await props.onPin(null)) {
-                                            props.notify("success", t("settings.booth.passwordRemoved"));
-                                        }
-                                    }}
+                                    onClick={() => setRemoveDialog(true)}
                                 >
                                     {t("settings.booth.passwordRemove")}
                                 </Button>
@@ -294,7 +283,72 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.idleReset")} icon={<TimerReset className="h-4 w-4" />}>
+                <Section title={t("settings.booth.idleReset")}>
+                    <SettingRow
+                        label={t("settings.booth.queue")}
+                        labelAddon={queueEntries.length > 1 ? (
+                            <Badge tone="neutral">{tn("settings.booth.queueLength", queueEntries.length)}</Badge>
+                        ) : undefined}
+                        description={t("settings.booth.queueHelp")}
+                        below={
+                            <div className="mt-2 flex flex-col gap-1">
+                                {queueEntries.length === 0 ? (
+                                    <p className="m-0 px-2 text-xs text-fg-subtle">{t("settings.booth.queueEmpty")}</p>
+                                ) : queueEntries.map((entry, displayIndex) => (
+                                    <div
+                                        key={entry.gameId}
+                                        className="flex items-center gap-2 rounded-md border border-edge-subtle bg-fill-subtle px-2 py-1.5"
+                                    >
+                                        <span className="min-w-0 flex-1 truncate text-sm text-fg">{entry.game!.title}</span>
+                                        <IconButton
+                                            size="sm"
+                                            disabled={locked || displayIndex === 0}
+                                            onClick={() => moveQueueEntry(entry.index, -1)}
+                                            aria-label={t("settings.booth.queueMoveUp")}
+                                            data-tip={t("settings.booth.queueMoveUp")}
+                                        >
+                                            <ArrowUp className="h-3.5 w-3.5" />
+                                        </IconButton>
+                                        <IconButton
+                                            size="sm"
+                                            disabled={locked || displayIndex === queueEntries.length - 1}
+                                            onClick={() => moveQueueEntry(entry.index, 1)}
+                                            aria-label={t("settings.booth.queueMoveDown")}
+                                            data-tip={t("settings.booth.queueMoveDown")}
+                                        >
+                                            <ArrowDown className="h-3.5 w-3.5" />
+                                        </IconButton>
+                                        <IconButton
+                                            size="sm"
+                                            disabled={locked}
+                                            onClick={() => applyQueue(queue.filter(id => id !== entry.gameId))}
+                                            aria-label={t("settings.booth.queueRemove")}
+                                            data-tip={t("settings.booth.queueRemove")}
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        </IconButton>
+                                    </div>
+                                ))}
+                            </div>
+                        }
+                    >
+                        <Select
+                            value=""
+                            aria-label={t("settings.booth.queueAdd")}
+                            disabled={locked || queueAddable.length === 0}
+                            onChange={event => {
+                                const gameId = event.target.value;
+                                if (gameId) {
+                                    applyQueue([...queue, gameId]);
+                                }
+                            }}
+                        >
+                            <option value="">{t("settings.booth.queueAdd")}</option>
+                            {queueAddable.map(game => (
+                                <option key={game.gameId} value={game.gameId}>{game.title}</option>
+                            ))}
+                        </Select>
+                    </SettingRow>
                     <SettingRow
                         label={t("settings.booth.idleTimeout")}
                         description={t("settings.booth.idleResetHelp")}
@@ -353,7 +407,7 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.sound")} icon={<Volume2 className="h-4 w-4" />}>
+                <Section title={t("settings.booth.sound")}>
                     <SettingRow
                         label={t("settings.booth.muteUntilInput")}
                         description={t("settings.booth.muteUntilInputHelp")}
@@ -388,7 +442,7 @@ export function BoothPage(props: {
                     </SettingRow>
                 </Section>
 
-                <Section title={t("settings.booth.groupSystem")} icon={<MonitorCog className="h-4 w-4" />}>
+                <Section title={t("settings.booth.groupSystem")}>
                     <SettingRow
                         label={t("settings.booth.keepScreenAwake")}
                         description={t("settings.booth.keepScreenAwakeHelp")}
@@ -419,12 +473,56 @@ export function BoothPage(props: {
                     onSave={pin => props.onPin(pin)}
                 />
             ) : null}
+
+            {removeDialog ? (
+                <BoothRemoveDialog
+                    notify={props.notify}
+                    onClose={() => setRemoveDialog(false)}
+                    onRemove={() => props.onPin(null)}
+                />
+            ) : null}
         </div>
     );
 }
 
-function BoothPinDialog(props: {
+/** Removing the exit password is destructive to the booth's guard, so it asks first. */
+function BoothRemoveDialog(props: {
     onClose: () => void;
+    onRemove: () => Promise<boolean>;
+    notify: (kind: "info" | "success" | "error", message: string) => void;
+}) {
+    const [busy, setBusy] = useState(false);
+
+    const remove = async (): Promise<void> => {
+        setBusy(true);
+        const removed = await props.onRemove();
+        setBusy(false);
+        if (removed) {
+            props.notify("success", t("settings.booth.passwordRemoved"));
+            props.onClose();
+        }
+    };
+
+    return (
+        <Modal
+            title={t("settings.booth.passwordRemoveDialogTitle")}
+            onClose={props.onClose}
+            size="sm"
+            footer={
+                <>
+                    <Button disabled={busy} onClick={props.onClose}>{t("common.cancel")}</Button>
+                    <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+                        {t("settings.booth.passwordRemove")}
+                    </Button>
+                </>
+            }
+        >
+            <p className="m-0 text-sm text-fg-muted">{t("settings.booth.passwordRemoveDialogHelp")}</p>
+        </Modal>
+    );
+}
+
+function BoothPinDialog(props: {    onClose: () => void;
     onSave: (pin: string) => Promise<boolean>;
     notify: (kind: "info" | "success" | "error", message: string) => void;
 }) {

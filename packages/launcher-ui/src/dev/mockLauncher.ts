@@ -72,6 +72,7 @@ export function installMockLauncher(): void {
     let settings: LauncherSettings = { defaultLaunchMode: "start", theme: "system", liveTiles: !params.has("static") };
     let boothSettings: BoothSettings = {
         ...DEFAULT_BOOTH_SETTINGS,
+        queue: ["@mewbaka/sable-hours", "@lantern/lantern-hours"],
         audio: { ...DEFAULT_BOOTH_SETTINGS.audio },
     };
     let boothPin: string | null = null;
@@ -182,7 +183,10 @@ export function installMockLauncher(): void {
         })),
         layout: normalizeLayout(layout, hints()),
         runningGameIds: running,
-        features: { revealInFileManager: desktop, dragAndDrop: desktop, boothMode: desktop },
+        ...(params.has("settings-recovered") ? {
+            notices: [{ kind: "warning" as const, message: "A damaged settings file was preserved. The launcher settings were reset." }],
+        } : {}),
+        features: { revealInFileManager: desktop, dragAndDrop: desktop, boothMode: desktop, versionRollback: desktop },
     });
     const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value });
     const emitLibrary = (): void => listeners.library.forEach(listener => listener());
@@ -242,7 +246,12 @@ export function installMockLauncher(): void {
             return ok({ path: savesDir, moved: 4, conflicts: 0 });
         },
         revealSaveLocation: () => ok(null),
-        listSaves: () => ok(slots),
+        listSaves: async () => ({ ok: true, value: slots, fileState: slots.length ? "slots" : "empty" }),
+        listGameVersions: () => ok([
+            { installId: "1.2.0-mock", version: "1.2.0", installedAt: hoursAgo(2), active: true, signer: null },
+            { installId: "1.1.0-mock", version: "1.1.0", installedAt: hoursAgo(50), active: false, signer: null },
+        ]),
+        activateGameVersion: () => ok({ version: "1.1.0" }),
         readSavePreview: (_gameId, id) => ok(id === "slot-2" ? null : art("#1f3a4a", "#0b0d12", id)),
         deleteSave: () => ok({ deleted: true }),
         exportSave: () => ok(null),

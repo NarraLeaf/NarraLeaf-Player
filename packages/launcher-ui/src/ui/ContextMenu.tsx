@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronRight } from "lucide-react";
 import { cn } from "./cn";
@@ -49,6 +49,12 @@ type Anchor =
  */
 export function ContextMenu(props: { x: number; y: number; entries: MenuEntry[]; onClose: () => void }) {
     const { onClose } = props;
+    const previousFocusRef = useRef<HTMLElement | null | undefined>(undefined);
+    const restoreOnUnmount = useRef(false);
+    if (previousFocusRef.current === undefined && typeof document !== "undefined") {
+        const active = document.activeElement;
+        previousFocusRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
 
     useEffect(() => {
         const onBlur = (): void => onClose();
@@ -59,6 +65,21 @@ export function ContextMenu(props: { x: number; y: number; entries: MenuEntry[];
             window.removeEventListener("resize", onBlur);
         };
     }, [onClose]);
+
+    useEffect(() => () => {
+        if (!restoreOnUnmount.current) {
+            return;
+        }
+        const previous = previousFocusRef.current;
+        if (previous?.isConnected) {
+            previous.focus({ preventScroll: true });
+        }
+    }, []);
+
+    const dismiss = (): void => {
+        restoreOnUnmount.current = true;
+        onClose();
+    };
 
     return createPortal(
         <div
@@ -74,7 +95,8 @@ export function ContextMenu(props: { x: number; y: number; entries: MenuEntry[];
                 entries={props.entries}
                 active
                 onCloseAll={onClose}
-                onCloseSelf={onClose}
+                onCloseSelf={dismiss}
+                onDismiss={dismiss}
             />
         </div>,
         document.body,
@@ -88,9 +110,12 @@ function MenuPanel(props: {
     active: boolean;
     onCloseAll: () => void;
     onCloseSelf: () => void;
+    onDismiss: () => void;
     /** Set when the submenu was opened from the keyboard, so its first row starts focused. */
     focusFirst?: boolean;
 }) {
+    const panelId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+    const rowId = (index: number): string => `${panelId}-item-${index}`;
     const panelRef = useRef<HTMLDivElement | null>(null);
     const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
     const [position, setPosition] = useState({ left: 0, top: 0, ready: false });
@@ -126,6 +151,13 @@ function MenuPanel(props: {
         // The anchor is captured when the panel opens; a re-render must not move an open panel.
     }, []);
 
+    useEffect(() => {
+        if (!active || open !== null) {
+            return;
+        }
+        panelRef.current?.focus({ preventScroll: true });
+    }, [active, open]);
+
     const openSubmenu = (index: number, keyboard: boolean): void => {
         const entry = entries[index];
         if (entry?.kind !== "submenu" || entry.disabled) {
@@ -147,8 +179,24 @@ function MenuPanel(props: {
                 onCloseSelf();
                 return;
             }
+            if (event.key === "Tab") {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onDismiss();
+                return;
+            }
+            if (selectable.length === 0) {
+                return;
+            }
+            if (event.key === "Home" || event.key === "End") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFocusIndex(event.key === "Home" ? selectable[0]! : selectable[selectable.length - 1]!);
+                return;
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
+                event.stopPropagation();
                 setFocusIndex(current => {
                     const at = selectable.indexOf(current);
                     const step = event.key === "ArrowDown" ? 1 : -1;
@@ -174,7 +222,7 @@ function MenuPanel(props: {
         window.addEventListener("keydown", onKeyDown, true);
         return () => window.removeEventListener("keydown", onKeyDown, true);
         // `selectable` is derived from `entries` on every render.
-    }, [listening, entries, onCloseAll, onCloseSelf]);
+    }, [listening, entries, onCloseAll, onCloseSelf, props.onDismiss]);
 
     const openEntry = open ? entries[open.index] : undefined;
     const openRow = open ? rowRefs.current[open.index] : null;
@@ -184,8 +232,12 @@ function MenuPanel(props: {
             <div
                 ref={panelRef}
                 role="menu"
+                tabIndex={-1}
+                aria-activedescendant={active && open === null && focusIndex >= 0 && selectable.includes(focusIndex)
+                    ? rowId(focusIndex)
+                    : undefined}
                 className={cn(
-                    "fixed min-w-48 max-w-72 rounded-md border border-edge bg-surface-raised py-1 shadow-lg",
+                    "fixed min-w-48 max-w-72 rounded-md border border-edge bg-surface-raised py-1 shadow-lg outline-none",
                     position.ready ? "animate-fade-in" : "invisible",
                 )}
                 style={{ left: position.left, top: position.top }}
@@ -207,9 +259,14 @@ function MenuPanel(props: {
                     const focused = focusIndex === index || expanded;
                     const danger = entry.kind === "item" && entry.danger;
                     const checked = entry.kind === "item" ? entry.checked : undefined;
+                    // A disabled row writes why under its label. On an enabled row `detail`
+                    // describes the action (the phone sheet shows it there instead), which is
+                    // not what the desktop menu's single trailing line is for.
+                    const detail = entry.kind === "item" && entry.disabled ? entry.detail : undefined;
                     return (
                         <div
                             key={`${entry.label}-${index}`}
+                            id={rowId(index)}
                             ref={element => {
                                 rowRefs.current[index] = element;
                             }}
@@ -258,8 +315,11 @@ function MenuPanel(props: {
                                     {checked ? <Check className="h-3.5 w-3.5 text-primary" /> : entry.icon ?? null}
                                 </span>
                             ) : null}
-                            <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-                            {entry.hint ? <span className="max-w-[50%] shrink-0 truncate pl-4 text-xs text-fg-subtle">{entry.hint}</span> : null}
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate">{entry.label}</span>
+                                {detail ? <span className="mt-0.5 block truncate text-2xs text-fg-subtle">{detail}</span> : null}
+                            </span>
+                            {entry.hint ? <span className="shrink-0 pl-4 text-xs text-fg-subtle">{entry.hint}</span> : null}
                             {isSubmenu ? <ChevronRight className="-mr-1 h-3.5 w-3.5 shrink-0 text-fg-subtle" aria-hidden /> : null}
                         </div>
                     );
@@ -273,6 +333,7 @@ function MenuPanel(props: {
                     active={active}
                     focusFirst={open.keyboard}
                     onCloseAll={onCloseAll}
+                    onDismiss={props.onDismiss}
                     onCloseSelf={() => {
                         setFocusIndex(open.index);
                         setOpen(null);

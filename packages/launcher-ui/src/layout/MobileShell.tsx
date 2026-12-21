@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft } from "lucide-react";
 import { t } from "../i18n";
 import { useBackLayer } from "../ui/backStack";
+import { useDialogLayer } from "../ui/dialogLayer";
 import { cn } from "../ui/cn";
 
 /**
@@ -30,7 +31,7 @@ export function AppBarButton({ className, type, ...props }: ButtonHTMLAttributes
         <button
             type={type ?? "button"}
             className={cn(
-                "grid h-12 w-12 shrink-0 cursor-default place-items-center rounded-full text-fg-muted transition-colors",
+                "nl-focus-ring grid h-12 w-12 shrink-0 cursor-default place-items-center rounded-full text-fg-muted transition-colors",
                 "active:bg-fill-strong disabled:opacity-50",
                 className,
             )}
@@ -49,7 +50,8 @@ export function BackButton(props: { onClick: () => void }) {
 
 /**
  * A screen pushed over the library. Back (the arrow, the system gesture, or Escape with a keyboard)
- * closes it.
+ * closes it. The dialog layer stack makes the library behind it inert, traps Tab inside the top
+ * layer, and keeps Escape single-purpose when a sheet opens above this page.
  */
 export function FullPage(props: {
     title: string;
@@ -61,21 +63,7 @@ export function FullPage(props: {
     const panelRef = useRef<HTMLDivElement | null>(null);
     const { onClose } = props;
     useBackLayer(true, onClose);
-
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === "Escape") {
-                event.stopPropagation();
-                onClose();
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [onClose]);
-
-    useEffect(() => {
-        panelRef.current?.focus();
-    }, []);
+    useDialogLayer(panelRef, panelRef, onClose);
 
     return createPortal(
         <div
@@ -87,7 +75,7 @@ export function FullPage(props: {
             className="fixed inset-0 z-50 flex animate-page-in flex-col bg-surface pt-[var(--nl-inset-top)] text-fg outline-none"
         >
             <AppBar leading={<BackButton onClick={onClose} />} title={props.title} actions={props.actions} className="border-b border-edge-subtle" />
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="nl-scroll-lane min-h-0 flex-1 overflow-y-auto">
                 <div className={props.bodyClassName}>{props.children}</div>
                 {/* Scrolls clear of the gesture bar the page is drawn under. */}
                 <div className="h-[var(--nl-inset-bottom)]" aria-hidden />
