@@ -38,6 +38,9 @@ export const zh = {
             clear: "清除搜索",
             noMatch: "没有匹配「{query}」的游戏",
         },
+        pages: {
+            page: "第 {current} 页，共 {total} 页",
+        },
         empty: {
             title: "没有游戏",
             description: "导入的 .nlgame 游戏包会显示在这里",
@@ -48,13 +51,6 @@ export const zh = {
             running: "正在运行",
             saveCorrupt: "存档需要恢复",
             moreActions: "更多操作",
-            lastPlayed: "上次游玩 {time}",
-            size: {
-                small: "小",
-                medium: "中",
-                wide: "宽",
-                large: "大",
-            },
             saveCount: {
                 other: "{count} 个存档",
             },
@@ -74,7 +70,6 @@ export const zh = {
             saves: "存档管理",
             info: "游戏信息",
             remove: "移除游戏",
-            tileSize: "磁贴大小",
             moveToGroup: "移到分组",
             newGroup: "新建分组",
         },
@@ -433,8 +428,6 @@ export const zh = {
         portableNote: "便携模式把数据存放在程序旁边",
         general: "通用",
         themeLabel: "主题",
-        liveTiles: "动态磁贴",
-        liveTilesHelp: "中及以上尺寸的磁贴轮流显示上次游玩时间和最后一句台词",
         on: "开启",
         off: "关闭",
         data: "数据",

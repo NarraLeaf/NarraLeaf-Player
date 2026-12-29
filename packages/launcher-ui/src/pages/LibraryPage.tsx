@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from "react";
 import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Pencil, Plus, Search, Settings, X } from "lucide-react";
 import {
     moveGroup,
@@ -9,10 +9,9 @@ import {
     type LibraryGame,
     type LibraryLayout,
     type TileDestination,
-    type TileSize,
 } from "@narraleaf/player-launcher-protocol";
 import { t } from "../i18n";
-import { Tile, TILE_CELL, TILE_GAP, type DropSide } from "../components/Tile";
+import { Tile, type DropSide } from "../components/Tile";
 import { ContextMenu, type MenuEntry } from "../ui/ContextMenu";
 import { MenuSheet } from "../ui/BottomSheet";
 import { useBackLayer } from "../ui/backStack";
@@ -20,29 +19,58 @@ import { Button, Input, TEXT } from "../ui/controls";
 import { cn } from "../ui/cn";
 import { PRODUCT_MARK_SRC } from "../layout/AppShell";
 import { AppBar, AppBarButton, BackButton } from "../layout/MobileShell";
-import { fluidGrid } from "../layout/fluidGrid";
+import { pagedGrid } from "../layout/pagedGrid";
 import { useTouchLayout } from "../layout/touch";
 
 /** The drag payload type. Anything else (files from the desktop) is left to the window's importer. */
 const TILE_DRAG_TYPE = "application/x-narraleaf-tile";
+
+/** A wheel or trackpad gesture turns a page once it has scrolled this far, in px. */
+const WHEEL_TURN_PX = 60;
+/** How long the page waits after the last wheel event before the next gesture may turn a page. */
+const WHEEL_SETTLE_MS = 180;
+/** A swipe turns a page once it has travelled this far, in px. */
+const SWIPE_TURN_PX = 50;
+/** A swipe that starts this close to a side edge belongs to the system's own gesture, not a page turn. */
+const EDGE_GUARD_PX = 24;
+/** A desktop window taller than it is wide takes two columns of three rows. */
+const DESKTOP_PORTRAIT_ROWS = [3];
+/** The group heading's touch target on phone layouts. */
+const TOUCH_HEAD_HEIGHT = 48;
 
 type DropTarget =
     | { kind: "tile"; groupId: string; gameId: string; side: DropSide }
     | { kind: "groupEnd"; groupId: string }
     | { kind: "newGroup" };
 
+/** One page of the track: a slice of one group, with what its heading has to say about the slice. */
+type PageEntry = {
+    group: LayoutGroup;
+    /** This page's position in its group, from zero, and how many pages the group takes. */
+    index: number;
+    total: number;
+    gameIds: string[];
+};
+
 /**
- * The start grid: tiles in named groups, stacked top to bottom.
+ * The library: pages of same-sized 16:9 tiles, turned sideways.
  *
- * The header keeps Studio's Projects layout (borderless search, the page's one primary action).
- * Under it each group is a heading and a dense grid of fixed cells, so mixed tile sizes pack without
- * holes. Tiles drag between and within groups; dropping on the zone after the last group starts a
- * new one. Searching flattens the grid to matching tiles and turns rearranging off, since a drop
- * position among filtered tiles would be ambiguous.
+ * A page is a fixed-ratio box scaled to the area it sits in, so every tile on it is the same size
+ * and the box keeps its proportions at any window shape; whatever the window has to spare becomes
+ * blank margin and draws nothing. The box is invisible and clips the track, so at rest only the
+ * current page shows and a page sliding out leaves through the box's edge. Three columns by two
+ * rows on a landscape window, two columns on an upright one. The dots under the box say which page
+ * is up; they are a hint, not a control.
+ *
+ * Groups keep their order and each takes as many pages as its tiles need. Searching flattens the
+ * library to the matching tiles in one scrolling grid and turns paging and rearranging off, since a
+ * page position among filtered tiles would be ambiguous. Tiles drag between and within groups on
+ * the page in view; while a drag runs, the dots row becomes the target that starts a new group, so
+ * the box keeps its shape.
  *
  * In the phone layout the header is an app bar (search, settings), importing is a floating button,
- * the grid's cells stretch so the columns fill the width, and tiles do not drag: the visible tile
- * menu button (and long press) opens the menu, and "Move to group" plus the group menu arrange them.
+ * and tiles do not drag: the visible tile menu button (and long press) opens the menu, and "Move to
+ * group" plus the group menu arrange them.
  */
 export function LibraryPage(props: {
     games: LibraryGame[];
@@ -51,7 +79,6 @@ export function LibraryPage(props: {
     installing: boolean;
     /** Whether the host installs packages dropped on the window, so the empty state can say so. */
     dragAndDrop: boolean;
-    liveTiles: boolean;
     reviewHint: (game: LibraryGame) => string | undefined;
     launchLabel: (game: LibraryGame) => string;
     renamingGroupId: string | null;
@@ -74,25 +101,43 @@ export function LibraryPage(props: {
         setQuery("");
     };
     useBackLayer(touch && searchOpen, closeSearch);
-    const [gridElement, setGridElement] = useState<HTMLDivElement | null>(null);
-    const [gridWidth, setGridWidth] = useState(() => Math.max(0, window.innerWidth - 32));
-    useEffect(() => {
-        if (!touch || !gridElement) {
-            return;
-        }
-        const observer = new ResizeObserver(entries => {
-            const width = entries[0]?.contentRect.width;
-            if (width) {
-                setGridWidth(width);
-            }
-        });
-        observer.observe(gridElement);
-        return () => observer.disconnect();
-    }, [touch, gridElement]);
-    const fluid = touch ? fluidGrid(gridWidth, TILE_GAP) : undefined;
+
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const [area, setArea] = useState({ width: 0, height: 0 });
     const needle = query.trim().toLocaleLowerCase();
     const byId = useMemo(() => new Map(props.games.map(game => [game.gameId, game])), [props.games]);
     const searching = needle !== "";
+
+    // The stage only exists while the pages are on screen, so the area is measured again whenever
+    // searching replaces it.
+    useLayoutEffect(() => {
+        const stage = stageRef.current;
+        if (!stage) {
+            return;
+        }
+        const measure = (): void => {
+            const rect = stage.getBoundingClientRect();
+            setArea(current => (current.width === rect.width && current.height === rect.height
+                ? current
+                : { width: rect.width, height: rect.height }));
+        };
+        measure();
+        if (typeof ResizeObserver !== "function") {
+            return;
+        }
+        const observer = new ResizeObserver(measure);
+        observer.observe(stage);
+        return () => observer.disconnect();
+    }, [searching]);
+
+    const grid = useMemo(() => pagedGrid({
+        width: area.width,
+        height: area.height,
+        orientation: area.height > area.width ? "portrait" : "landscape",
+        portraitRows: touch ? undefined : DESKTOP_PORTRAIT_ROWS,
+        minHeadHeight: touch ? TOUCH_HEAD_HEIGHT : 0,
+    }), [area.width, area.height, touch]);
 
     const matches = useMemo(() => {
         if (!searching) {
@@ -107,9 +152,123 @@ export function LibraryPage(props: {
             });
     }, [props.layout, byId, needle, searching]);
 
+    const pages = useMemo(
+        () => buildPages(props.layout.groups, grid.columns * grid.rows),
+        [props.layout.groups, grid.columns, grid.rows],
+    );
+    const [page, setPage] = useState(0);
+    const current = Math.max(0, Math.min(page, pages.length - 1));
+    const turn = (delta: number): void => {
+        setPage(next => Math.max(0, Math.min(pages.length - 1, next + delta)));
+    };
+    const turnRef = useRef(turn);
+    turnRef.current = turn;
+
+    // The arrow keys turn a page from anywhere in the window, so the listener is on the window
+    // rather than the page: focus often sits in the sidebar, which is not inside this page.
+    useEffect(() => {
+        if (searching) {
+            return;
+        }
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+                return;
+            }
+            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+                return;
+            }
+            const target = event.target;
+            if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]")) {
+                return;
+            }
+            // An open menu or dialog owns the arrow keys.
+            if (document.querySelector('[role="menu"], [role="dialog"]')) {
+                return;
+            }
+            event.preventDefault();
+            turnRef.current(event.key === "ArrowRight" ? 1 : -1);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [searching]);
+
+    // One gesture turns one page: the budget is spent and the gesture is locked until the wheel
+    // goes quiet, so a trackpad that keeps sending deltas cannot run through the library.
+    useEffect(() => {
+        const root = rootRef.current;
+        if (!root || searching) {
+            return;
+        }
+        const gesture = { budget: 0, locked: false, timer: 0 };
+        const onWheel = (event: WheelEvent): void => {
+            window.clearTimeout(gesture.timer);
+            gesture.timer = window.setTimeout(() => {
+                gesture.budget = 0;
+                gesture.locked = false;
+            }, WHEEL_SETTLE_MS);
+            if (gesture.locked) {
+                return;
+            }
+            gesture.budget += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            if (Math.abs(gesture.budget) < WHEEL_TURN_PX) {
+                return;
+            }
+            const delta = gesture.budget > 0 ? 1 : -1;
+            gesture.budget = 0;
+            gesture.locked = true;
+            turnRef.current(delta);
+        };
+        root.addEventListener("wheel", onWheel, { passive: true });
+        return () => {
+            window.clearTimeout(gesture.timer);
+            root.removeEventListener("wheel", onWheel);
+        };
+    }, [searching]);
+
+    useEffect(() => {
+        const root = rootRef.current;
+        if (!root || searching) {
+            return;
+        }
+        let from: { x: number; y: number } | null = null;
+        const onStart = (event: TouchEvent): void => {
+            const point = event.touches[0];
+            if (!point) {
+                return;
+            }
+            const atEdge = point.clientX < EDGE_GUARD_PX || point.clientX > window.innerWidth - EDGE_GUARD_PX;
+            from = atEdge ? null : { x: point.clientX, y: point.clientY };
+        };
+        const onEnd = (event: TouchEvent): void => {
+            const start = from;
+            from = null;
+            const point = event.changedTouches[0];
+            if (!start || !point) {
+                return;
+            }
+            const across = point.clientX - start.x;
+            const down = point.clientY - start.y;
+            if (Math.abs(across) < SWIPE_TURN_PX || Math.abs(across) <= Math.abs(down)) {
+                return;
+            }
+            turnRef.current(across < 0 ? 1 : -1);
+        };
+        root.addEventListener("touchstart", onStart, { passive: true });
+        root.addEventListener("touchend", onEnd, { passive: true });
+        return () => {
+            root.removeEventListener("touchstart", onStart);
+            root.removeEventListener("touchend", onEnd);
+        };
+    }, [searching]);
+
     const settingsButton = touch && props.onOpenSettings ? (
         <AppBarButton onClick={props.onOpenSettings} aria-label={t("launcher.nav.settings")}>
             <Settings className="h-5 w-5" />
+        </AppBarButton>
+    ) : null;
+    const importButton = touch ? (
+        <AppBarButton onClick={props.onImport} disabled={props.installing} aria-label={t("launcher.importGame")}>
+            {props.installing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Plus className="h-5 w-5" />}
         </AppBarButton>
     ) : null;
     const productMark = (
@@ -159,12 +318,12 @@ export function LibraryPage(props: {
         endDrag();
     };
 
-    const renderTile = (gameId: string, size: TileSize, groupId: string | null) => {
+    const renderTile = (gameId: string, groupId: string | null) => {
         const game = byId.get(gameId);
         if (!game) {
             return null;
         }
-        const arrangeable = groupId !== null && !touch;
+        const arrangeable = groupId !== null && !touch && !searching;
         const dropSide = dropTarget?.kind === "tile" && dropTarget.gameId === gameId && draggingId !== gameId
             ? dropTarget.side
             : null;
@@ -172,11 +331,9 @@ export function LibraryPage(props: {
             <Tile
                 key={gameId}
                 game={game}
-                size={size}
                 running={props.running.has(gameId)}
                 launchLabel={props.launchLabel(game)}
                 review={props.reviewHint(game)}
-                liveTiles={props.liveTiles}
                 draggable={arrangeable}
                 dragging={draggingId === gameId}
                 dropSide={dropSide}
@@ -236,8 +393,21 @@ export function LibraryPage(props: {
         },
     ];
 
+    const rootStyle = { "--nl-unit": `${grid.unit}px` } as CSSProperties;
+    const boxStyle: CSSProperties = { width: grid.pageWidth, height: grid.pageHeight };
+    const pageStyle: CSSProperties = { ...boxStyle, padding: grid.inset };
+    const gridStyle: CSSProperties = {
+        gridTemplateColumns: `repeat(${grid.columns}, ${grid.tileWidth}px)`,
+        gap: grid.gap,
+    };
+    const headStyle: CSSProperties = { height: grid.headHeight, marginBottom: grid.headMargin };
+
     return (
-        <div className={cn("flex h-full w-full flex-col text-fg", !touch && "px-6 pb-6 pt-4")}>
+        <div
+            ref={rootRef}
+            className={cn("nl-library relative flex h-full w-full flex-col overflow-hidden text-fg")}
+            style={rootStyle}
+        >
             {touch ? (
                 searchOpen ? (
                     <AppBar leading={<BackButton onClick={closeSearch} />}>
@@ -265,13 +435,14 @@ export function LibraryPage(props: {
                                 <AppBarButton onClick={() => setSearchOpen(true)} aria-label={t("launcher.search.open")}>
                                     <Search className="h-5 w-5" />
                                 </AppBarButton>
+                                {importButton}
                                 {settingsButton}
                             </>
                         }
                     />
                 )
             ) : (
-                <div className="mb-3 flex items-center gap-2">
+                <div className="mb-3 flex shrink-0 items-center gap-2 px-6 pt-4">
                     <div className="min-w-0 flex-1">
                         <Input
                             size="sm"
@@ -302,94 +473,124 @@ export function LibraryPage(props: {
                 </div>
             )}
 
-            <div className={cn("nl-scroll-lane min-h-0 flex-1 overflow-y-auto", touch ? "px-4 pb-[calc(6rem+var(--nl-inset-bottom))] pt-1" : "-mx-1 px-1 pb-1 pt-1")}>
-                <div ref={setGridElement}>
-                    {searching ? (
-                        matches.length === 0 ? (
-                            <div className="px-3 py-10 text-center text-sm text-fg-muted">
-                                {t("launcher.search.noMatch", { query: query.trim() })}
-                            </div>
-                        ) : (
-                            <TileGrid fluid={fluid}>{matches.map(tile => renderTile(tile.gameId, tile.size, null))}</TileGrid>
-                        )
+            {searching ? (
+                <div className={cn("nl-scroll-lane min-h-0 flex-1 overflow-y-auto", touch ? "px-4 pb-[calc(1.5rem+var(--nl-inset-bottom))] pt-1" : "px-6 pb-6")}>
+                    {matches.length === 0 ? (
+                        <div className="px-3 py-10 text-center text-sm text-fg-muted">
+                            {t("launcher.search.noMatch", { query: query.trim() })}
+                        </div>
                     ) : (
-                        <div className={cn("flex flex-col", touch ? "gap-4" : "gap-5")}>
-                            {props.layout.groups.map(group => (
-                                <section key={group.id} aria-label={group.name || t("launcher.group.unnamed")}>
-                                    <GroupHeading
-                                        group={group}
-                                        soleGroup={props.layout.groups.length === 1}
-                                        touch={touch}
-                                        editing={props.renamingGroupId === group.id}
-                                        onEdit={() => props.onRenamingGroupChange(group.id)}
-                                        onCommit={name => {
-                                            props.onRenamingGroupChange(null);
-                                            if (name !== group.name) {
-                                                props.onLayoutChange(renameGroup(props.layout, group.id, name));
-                                            }
-                                        }}
-                                        onCancel={() => props.onRenamingGroupChange(null)}
-                                        onMenu={event => {
-                                            const rect = event.currentTarget.getBoundingClientRect();
-                                            setGroupMenu({ groupId: group.id, x: rect.left, y: rect.bottom + 4 });
-                                        }}
-                                    />
-                                    <TileGrid
-                                        fluid={fluid}
-                                        onDragOver={event => {
-                                            if (!draggingId || !isTileDrag(event)) {
-                                                return;
-                                            }
-                                            event.preventDefault();
-                                            event.dataTransfer.dropEffect = "move";
-                                            if (dropTarget?.kind !== "groupEnd" || dropTarget.groupId !== group.id) {
-                                                setDropTarget({ kind: "groupEnd", groupId: group.id });
-                                            }
-                                        }}
-                                        onDrop={event => {
-                                            if (isTileDrag(event)) {
-                                                event.preventDefault();
-                                                commitDrop();
-                                            }
-                                        }}
-                                        trailingDrop={dropTarget?.kind === "groupEnd" && dropTarget.groupId === group.id}
-                                    >
-                                        {group.tiles.map(tile => renderTile(tile.gameId, tile.size, group.id))}
-                                    </TileGrid>
-                                </section>
-                            ))}
-                            {draggingId ? (
-                                <div
-                                    className={cn(
-                                        "flex h-24 items-center justify-center rounded-md border border-dashed text-sm transition-colors duration-150",
-                                        dropTarget?.kind === "newGroup"
-                                            ? "border-primary bg-fill text-fg"
-                                            : "border-edge-strong text-fg-muted",
-                                    )}
-                                    onDragOver={event => {
-                                        if (!isTileDrag(event)) {
-                                            return;
-                                        }
-                                        event.preventDefault();
-                                        event.dataTransfer.dropEffect = "move";
-                                        if (dropTarget?.kind !== "newGroup") {
-                                            setDropTarget({ kind: "newGroup" });
-                                        }
-                                    }}
-                                    onDrop={event => {
-                                        if (isTileDrag(event)) {
-                                            event.preventDefault();
-                                            commitDrop();
-                                        }
-                                    }}
-                                >
-                                    {t("launcher.group.dropNew")}
-                                </div>
-                            ) : null}
+                        <div className="grid" style={{ ...gridStyle, width: grid.pageWidth }}>
+                            {matches.map(tile => renderTile(tile.gameId, null))}
                         </div>
                     )}
                 </div>
-            </div>
+            ) : (
+                <>
+                    <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+                        <div className="nl-page-box relative flex-none overflow-hidden" style={boxStyle}>
+                            <div
+                                className="nl-page-track absolute left-0 top-0 flex h-full transition-transform duration-[260ms] ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+                                style={{ transform: `translateX(${-current * grid.pageWidth}px)` }}
+                            >
+                                {pages.map((entry, index) => (
+                                    <section
+                                        key={`${entry.group.id}-${entry.index}`}
+                                        aria-label={entry.group.name || t("launcher.group.unnamed")}
+                                        className="nl-page flex-none"
+                                        style={pageStyle}
+                                        inert={index !== current}
+                                    >
+                                        <PageHeading
+                                            group={entry.group}
+                                            part={entry.total > 1 ? `${entry.index + 1} / ${entry.total}` : ""}
+                                            soleGroup={props.layout.groups.length === 1}
+                                            touch={touch}
+                                            editing={props.renamingGroupId === entry.group.id}
+                                            style={headStyle}
+                                            onEdit={() => props.onRenamingGroupChange(entry.group.id)}
+                                            onCommit={name => {
+                                                props.onRenamingGroupChange(null);
+                                                if (name !== entry.group.name) {
+                                                    props.onLayoutChange(renameGroup(props.layout, entry.group.id, name));
+                                                }
+                                            }}
+                                            onCancel={() => props.onRenamingGroupChange(null)}
+                                            onMenu={event => {
+                                                const rect = event.currentTarget.getBoundingClientRect();
+                                                setGroupMenu({ groupId: entry.group.id, x: rect.left, y: rect.bottom + 4 });
+                                            }}
+                                        />
+                                        <div
+                                            className="grid"
+                                            style={gridStyle}
+                                            onDragOver={event => {
+                                                if (!draggingId || !isTileDrag(event)) {
+                                                    return;
+                                                }
+                                                event.preventDefault();
+                                                event.dataTransfer.dropEffect = "move";
+                                                if (dropTarget?.kind !== "groupEnd" || dropTarget.groupId !== entry.group.id) {
+                                                    setDropTarget({ kind: "groupEnd", groupId: entry.group.id });
+                                                }
+                                            }}
+                                            onDrop={event => {
+                                                if (isTileDrag(event)) {
+                                                    event.preventDefault();
+                                                    commitDrop();
+                                                }
+                                            }}
+                                        >
+                                            {entry.gameIds.map(gameId => renderTile(gameId, entry.group.id))}
+                                        </div>
+                                    </section>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
+                    {draggingId ? (
+                        <div
+                            className={cn(
+                                "flex h-11 shrink-0 items-center justify-center border-t border-dashed text-sm transition-colors duration-150",
+                                dropTarget?.kind === "newGroup"
+                                    ? "border-primary bg-fill text-fg"
+                                    : "border-edge-strong text-fg-muted",
+                            )}
+                            onDragOver={event => {
+                                if (!isTileDrag(event)) {
+                                    return;
+                                }
+                                event.preventDefault();
+                                event.dataTransfer.dropEffect = "move";
+                                if (dropTarget?.kind !== "newGroup") {
+                                    setDropTarget({ kind: "newGroup" });
+                                }
+                            }}
+                            onDrop={event => {
+                                if (isTileDrag(event)) {
+                                    event.preventDefault();
+                                    commitDrop();
+                                }
+                            }}
+                        >
+                            {t("launcher.group.dropNew")}
+                        </div>
+                    ) : (
+                        <div className={cn("flex shrink-0 items-center justify-center gap-2.5", touch ? "h-8" : "h-11")} aria-hidden>
+                            {pages.map((entry, index) => (
+                                <span
+                                    key={`${entry.group.id}-${entry.index}`}
+                                    className={cn("h-[7px] w-[7px] rounded-full transition-colors duration-150", index === current ? "bg-primary" : "bg-white/20")}
+                                />
+                            ))}
+                        </div>
+                    )}
+                    <span role="status" className="sr-only">
+                        {t("launcher.pages.page", { current: current + 1, total: pages.length })}
+                    </span>
+                </>
+            )}
 
             {groupMenu && groupMenuGroup ? (
                 touch ? (
@@ -408,64 +609,40 @@ export function LibraryPage(props: {
                     />
                 )
             ) : null}
-
-            {touch ? (
-                <button
-                    type="button"
-                    onClick={props.onImport}
-                    disabled={props.installing}
-                    className={cn(
-                        "nl-focus-ring fixed bottom-[calc(1rem+var(--nl-inset-bottom))] right-4 z-30 flex h-14 cursor-default items-center gap-2 rounded-full bg-primary px-5",
-                        "text-sm font-medium text-on-primary shadow-lg shadow-black/30 transition active:brightness-110 disabled:opacity-50",
-                    )}
-                >
-                    {props.installing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Plus className="h-5 w-5" />}
-                    {props.installing ? t("launcher.importing") : t("common.import")}
-                </button>
-            ) : null}
         </div>
     );
 }
 
-/**
- * Fixed square cells packed densely, so a small tile fills the hole a wide one leaves. The grid is
- * the drop target for "end of this group"; tiles stop that event when the pointer is over them.
- */
-function TileGrid(props: {
-    children: ReactNode;
-    onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
-    onDrop?: (event: DragEvent<HTMLDivElement>) => void;
-    trailingDrop?: boolean;
-    /** The phone layout's stretched cells; fixed `TILE_CELL` squares without it. */
-    fluid?: { columns: number; cell: number } | undefined;
-}) {
-    return (
-        <div
-            className={cn("grid rounded-md transition-colors duration-150", props.trailingDrop && "bg-fill-subtle")}
-            style={{
-                gridTemplateColumns: props.fluid ? `repeat(${props.fluid.columns}, minmax(0, 1fr))` : `repeat(auto-fill, ${TILE_CELL}px)`,
-                gridAutoRows: `${props.fluid?.cell ?? TILE_CELL}px`,
-                gridAutoFlow: "row dense",
-                gap: TILE_GAP,
-            }}
-            onDragOver={props.onDragOver}
-            onDrop={props.onDrop}
-        >
-            {props.children}
-        </div>
-    );
+/** Splits every group into pages of `capacity` tiles; a group never shares a page with another. */
+function buildPages(groups: readonly LayoutGroup[], capacity: number): PageEntry[] {
+    const pages: PageEntry[] = [];
+    for (const group of groups) {
+        const total = Math.max(1, Math.ceil(group.tiles.length / capacity));
+        for (let index = 0; index < total; index += 1) {
+            pages.push({
+                group,
+                index,
+                total,
+                gameIds: group.tiles.slice(index * capacity, (index + 1) * capacity).map(tile => tile.gameId),
+            });
+        }
+    }
+    return pages;
 }
 
 /**
- * A group's name, renamed in place. An unnamed group shows its placeholder only on hover when it is
- * the only group, so a library nobody has organized looks like one plain grid.
+ * A page's heading: the group's name, how many games it holds, which slice of it this page is, and
+ * the group's actions. The name is renamed in place. An unnamed group that is the only group shows
+ * its placeholder only on hover, so a library nobody has organized looks like one plain page.
  */
-function GroupHeading(props: {
+function PageHeading(props: {
     group: LayoutGroup;
+    part: string;
     soleGroup: boolean;
-    /** Phone layout: a sole unnamed group has no heading at all, and the heading is a touch target. */
-    touch?: boolean;
+    /** Phone layout: a sole unnamed group draws no heading text, and the heading is a touch target. */
+    touch: boolean;
     editing: boolean;
+    style: CSSProperties;
     onEdit: () => void;
     onCommit: (name: string) => void;
     onCancel: () => void;
@@ -485,13 +662,9 @@ function GroupHeading(props: {
         }
     }, [props.editing, props.group.name]);
 
-    if (props.touch && props.soleGroup && !named && !props.editing) {
-        return null;
-    }
-
     if (props.editing) {
         return (
-            <div className={cn("mb-2 flex max-w-xs items-center", props.touch ? "h-12" : "h-7")}>
+            <div className="flex max-w-xs items-center" style={props.style}>
                 <Input
                     ref={inputRef}
                     size={props.touch ? "lg" : "sm"}
@@ -522,28 +695,35 @@ function GroupHeading(props: {
         );
     }
 
+    if (props.touch && props.soleGroup && !named) {
+        return <div style={props.style} />;
+    }
+
     return (
-        <div className={cn("group/heading flex items-center gap-1", props.touch ? "-mx-1 mb-1 h-12" : "mb-2 h-7")}>
+        <div className="group/heading flex items-center gap-3" style={props.style}>
             <button
                 type="button"
                 onClick={props.onEdit}
                 className={cn(
-                    "nl-focus-ring min-w-0 cursor-default rounded-md text-left text-sm text-fg transition-colors hover:bg-fill",
-                    props.touch ? "flex h-12 flex-1 items-center px-2" : "px-1 py-0.5",
+                    "nl-focus-ring flex min-w-0 cursor-default items-center rounded-md px-1 text-left text-fg transition-colors hover:bg-fill",
+                    props.touch ? "h-12" : "h-7",
                     !named && props.soleGroup && "opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
                 )}
                 data-tip={t("launcher.group.rename")}
             >
-                <span className="block truncate">{named ? props.group.name : t("launcher.group.unnamed")}</span>
+                <span className="nl-page-name block truncate">{named ? props.group.name : t("launcher.group.unnamed")}</span>
             </button>
+            <span className="nl-page-meta shrink-0 text-fg-subtle">{props.group.tiles.length}</span>
+            {props.part ? <span className="nl-page-meta shrink-0 text-fg-subtle">{props.part}</span> : null}
+            <span className="h-px min-w-0 flex-1 bg-edge" />
             <button
                 type="button"
                 onClick={props.onMenu}
                 className={cn(
-                    "nl-focus-ring cursor-default rounded-md text-fg-subtle transition-opacity hover:bg-fill hover:text-fg",
+                    "nl-focus-ring grid shrink-0 cursor-default place-items-center rounded-md text-fg-subtle transition-opacity hover:bg-fill hover:text-fg",
                     props.touch
-                        ? "grid h-12 w-12 shrink-0 place-items-center"
-                        : "p-1 opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
+                        ? "h-12 w-12"
+                        : "h-7 w-7 opacity-0 focus-visible:opacity-100 group-hover/heading:opacity-100 touch:opacity-100",
                 )}
                 aria-label={t("launcher.group.actions")}
                 data-tip={t("launcher.group.actions")}

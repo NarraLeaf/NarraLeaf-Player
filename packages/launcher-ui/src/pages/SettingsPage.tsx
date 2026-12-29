@@ -9,7 +9,7 @@ import type {
 import { saveError } from "../saveStatus";
 import { getLauncher } from "../api";
 import { t, tn } from "../i18n";
-import { Button, InfoField, Select, Switch, TEXT } from "../ui/controls";
+import { Button, InfoField, Select, TEXT } from "../ui/controls";
 import { cn } from "../ui/cn";
 import { MenuSheet } from "../ui/BottomSheet";
 import type { MenuEntry } from "../ui/ContextMenu";
@@ -77,18 +77,6 @@ export function SettingsPage(props: {
                             <option value="system">{t("settings.theme.system")}</option>
                             <option value="light">{t("settings.theme.light")}</option>
                             <option value="dark">{t("settings.theme.dark")}</option>
-                        </Select>
-                    </SettingRow>
-                    <SettingRow label={t("settings.liveTiles")} description={t("settings.liveTilesHelp")}>
-                        <Select
-                            value={settings.liveTiles ? "on" : "off"}
-                            aria-label={t("settings.liveTiles")}
-                            onChange={event => {
-                                void props.onUpdate({ liveTiles: event.target.value === "on" });
-                            }}
-                        >
-                            <option value="on">{t("settings.on")}</option>
-                            <option value="off">{t("settings.off")}</option>
                         </Select>
                     </SettingRow>
                 </Section>
@@ -288,18 +276,6 @@ function TouchSettings(props: {
 
             <TouchSection title={t("settings.appearance")}>
                 <TouchRow label={t("settings.themeLabel")} value={t(`settings.theme.${settings.theme}`)} onClick={() => setPicker("theme")} />
-                <TouchRow
-                    label={t("settings.liveTiles")}
-                    value={t("settings.liveTilesHelp")}
-                    onClick={() => void props.onUpdate({ liveTiles: !settings.liveTiles })}
-                    trailing={
-                        <Switch
-                            checked={settings.liveTiles}
-                            aria-label={t("settings.liveTiles")}
-                            onChange={liveTiles => void props.onUpdate({ liveTiles })}
-                        />
-                    }
-                />
             </TouchSection>
 
             <TouchSection title={t("settings.data")}>

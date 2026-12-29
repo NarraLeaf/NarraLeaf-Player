@@ -38,6 +38,9 @@ export const ja = {
             clear: "検索をクリア",
             noMatch: "「{query}」に一致するゲームはない",
         },
+        pages: {
+            page: "{current} / {total} ページ",
+        },
         empty: {
             title: "ゲームがない",
             description: "インポートした .nlgame パッケージがここに表示される",
@@ -48,13 +51,6 @@ export const ja = {
             running: "実行中",
             saveCorrupt: "セーブの復旧が必要",
             moreActions: "その他の操作",
-            lastPlayed: "前回のプレイ {time}",
-            size: {
-                small: "小",
-                medium: "中",
-                wide: "横長",
-                large: "大",
-            },
             saveCount: {
                 other: "{count} 件のセーブ",
             },
@@ -74,7 +70,6 @@ export const ja = {
             saves: "セーブデータ",
             info: "ゲーム情報",
             remove: "ゲームを削除",
-            tileSize: "タイルのサイズ",
             moveToGroup: "グループへ移動",
             newGroup: "新しいグループ",
         },
@@ -433,8 +428,6 @@ export const ja = {
         portableNote: "ポータブルモードではデータをアプリケーションの隣に保存する",
         general: "一般",
         themeLabel: "テーマ",
-        liveTiles: "ライブタイル",
-        liveTilesHelp: "中サイズ以上のタイルに前回のプレイ日時と最後のセリフを交互に表示",
         on: "オン",
         off: "オフ",
         data: "データ",

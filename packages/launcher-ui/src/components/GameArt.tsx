@@ -3,12 +3,24 @@ import type { LibraryGame } from "@narraleaf/player-launcher-protocol";
 import { accentOf, initialOf } from "../format";
 import { cn } from "../ui/cn";
 
+const FALLBACK_COLORS = ["#7384ca", "#c46e9c", "#5860b0", "#6db094", "#c4a04a"] as const;
+
+function fallbackColorOf(gameId: string): string {
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < gameId.length; index += 1) {
+        hash ^= gameId.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return FALLBACK_COLORS[(hash >>> 0) % FALLBACK_COLORS.length] ?? FALLBACK_COLORS[0];
+}
+
 /**
  * A game's picture, at one of two shapes.
  *
  * - `cover`: a tile face of any shape. The packaged wide or large art when there is one (`prefer`
- *   picks which is tried first, so a square tile reaches for the square art), otherwise a gradient
- *   in the game's accent colour with its tile icon (or its initial) in the middle.
+ *   picks which is tried first, so a square tile reaches for the square art), otherwise a flat
+ *   colour chosen from the game's id with its initial in the middle. The initial grows with
+ *   `--nl-tile-w`, the width of the tile it sits on.
  * - `icon`: a small square for lists. The tile icon when there is one, otherwise the initial on the
  *   accent colour, like Studio's project monograms.
  *
@@ -19,8 +31,6 @@ export function GameArt(props: {
     game: LibraryGame;
     variant: "cover" | "icon";
     prefer?: "wide" | "large";
-    /** Scales the fallback initial with the tile instead of a fixed size. */
-    initialClassName?: string | undefined;
     className?: string;
 }) {
     const { game } = props;
@@ -47,7 +57,6 @@ export function GameArt(props: {
     const cover = props.prefer === "large"
         ? game.iconUrls.large ?? game.iconUrls.wide
         : game.iconUrls.wide ?? game.iconUrls.large;
-    const emblem = game.iconUrls.tile;
     return (
         <span aria-hidden className={cn("relative block overflow-hidden", props.className)} style={style}>
             {cover ? (
@@ -55,20 +64,11 @@ export function GameArt(props: {
             ) : (
                 <span
                     className="absolute inset-0 flex items-center justify-center"
-                    style={{
-                        background: [
-                            "radial-gradient(120% 100% at 15% 0%, color-mix(in srgb, var(--art-accent) 70%, transparent), transparent 58%)",
-                            "linear-gradient(135deg, color-mix(in srgb, var(--art-accent) 55%, #0b0d12), #0b0d12 82%)",
-                        ].join(", "),
-                    }}
+                    style={{ backgroundColor: fallbackColorOf(game.gameId) }}
                 >
-                    {emblem ? (
-                        <img src={emblem} alt="" draggable={false} className="max-h-[44%] max-w-[36%] rounded-md object-contain" />
-                    ) : (
-                        <span className={cn("text-5xl font-semibold leading-none text-white/85", props.initialClassName)}>
-                            {initialOf(game.title)}
-                        </span>
-                    )}
+                    <span className="nl-art-initial font-light leading-none text-white/85">
+                        {initialOf(game.title)}
+                    </span>
                 </span>
             )}
         </span>
