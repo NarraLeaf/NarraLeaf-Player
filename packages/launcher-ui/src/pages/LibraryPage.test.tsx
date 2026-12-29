@@ -27,59 +27,68 @@ afterAll(() => {
 
 afterEach(cleanup);
 
-const game: LibraryGame = {
-    gameId: "game-1",
-    title: "A Small Story",
-    author: "NarraLeaf",
-    version: "1.0.0",
-    hostApi: 1,
-    accentColor: null,
-    capabilities: { quickStart: true },
-    installedAt: "2026-01-01T00:00:00.000Z",
-    installDir: "/games/a-small-story",
-    saveFilePath: "/saves/a-small-story.nlsave",
-    lastPlayedAt: null,
-    launchCount: 0,
-    launchModeOverride: null,
-    effectiveLaunchMode: "start",
-    saveCount: 0,
-    latestSaveAt: null,
-    latestSaveId: null,
-    latestLine: null,
-    latestSpeaker: null,
-    signer: null,
-    iconUrls: {},
-};
+function makeGame(index: number): LibraryGame {
+    return {
+        gameId: `game-${index}`,
+        title: `Game ${index}`,
+        author: "NarraLeaf",
+        version: "1.0.0",
+        hostApi: 1,
+        accentColor: null,
+        capabilities: { quickStart: true },
+        installedAt: "2026-01-01T00:00:00.000Z",
+        installDir: `/games/game-${index}`,
+        saveFilePath: `/saves/game-${index}.nlsave`,
+        lastPlayedAt: null,
+        launchCount: 0,
+        launchModeOverride: null,
+        effectiveLaunchMode: "start",
+        saveCount: 0,
+        latestSaveAt: null,
+        latestSaveId: null,
+        latestLine: null,
+        latestSpeaker: null,
+        signer: null,
+        iconUrls: {},
+    };
+}
+
+const game = makeGame(1);
 
 const layout: LibraryLayout = {
     groups: [{ id: "main", name: "", tiles: [{ gameId: game.gameId, size: "medium" }] }],
 };
 
+function renderPage(options: { touch: boolean; games?: LibraryGame[]; layout?: LibraryLayout }) {
+    const onLaunch = vi.fn();
+    const onMenu = vi.fn();
+    const games = options.games ?? [game];
+    render(
+        <TouchLayoutContext.Provider value={options.touch}>
+            <LibraryPage
+                games={games}
+                layout={options.layout ?? layout}
+                running={new Set()}
+                installing={false}
+                dragAndDrop={false}
+                reviewHint={() => undefined}
+                launchLabel={() => "Start"}
+                renamingGroupId={null}
+                onRenamingGroupChange={vi.fn()}
+                onImport={vi.fn()}
+                {...(options.touch ? { onOpenSettings: vi.fn() } : {})}
+                onLaunch={onLaunch}
+                onMenu={onMenu}
+                onLayoutChange={vi.fn()}
+            />
+        </TouchLayoutContext.Provider>,
+    );
+    return { onLaunch, onMenu };
+}
+
 describe("LibraryPage touch menu", () => {
     it("renders a visible tile action and forwards an anchored menu request", () => {
-        const onLaunch = vi.fn();
-        const onMenu = vi.fn();
-        render(
-            <TouchLayoutContext.Provider value>
-                <LibraryPage
-                    games={[game]}
-                    layout={layout}
-                    running={new Set()}
-                    installing={false}
-                    dragAndDrop={false}
-                    liveTiles={false}
-                    reviewHint={() => undefined}
-                    launchLabel={() => "Start"}
-                    renamingGroupId={null}
-                    onRenamingGroupChange={vi.fn()}
-                    onImport={vi.fn()}
-                    onOpenSettings={vi.fn()}
-                    onLaunch={onLaunch}
-                    onMenu={onMenu}
-                    onLayoutChange={vi.fn()}
-                />
-            </TouchLayoutContext.Provider>,
-        );
+        const { onLaunch, onMenu } = renderPage({ touch: true });
 
         const menu = screen.getByRole("button", { name: t("launcher.tile.moreActions") });
         expect(menu.className).toContain("h-12");
@@ -95,27 +104,10 @@ describe("LibraryPage touch menu", () => {
 
 describe("LibraryPage touch group targets", () => {
     it("gives the group name and action buttons a 48px hit area", () => {
-        render(
-            <TouchLayoutContext.Provider value>
-                <LibraryPage
-                    games={[game]}
-                    layout={{ groups: [{ id: "main", name: "Main", tiles: [{ gameId: game.gameId, size: "medium" }] }] }}
-                    running={new Set()}
-                    installing={false}
-                    dragAndDrop={false}
-                    liveTiles={false}
-                    reviewHint={() => undefined}
-                    launchLabel={() => "Start"}
-                    renamingGroupId={null}
-                    onRenamingGroupChange={vi.fn()}
-                    onImport={vi.fn()}
-                    onOpenSettings={vi.fn()}
-                    onLaunch={vi.fn()}
-                    onMenu={vi.fn()}
-                    onLayoutChange={vi.fn()}
-                />
-            </TouchLayoutContext.Provider>,
-        );
+        renderPage({
+            touch: true,
+            layout: { groups: [{ id: "main", name: "Main", tiles: [{ gameId: game.gameId, size: "medium" }] }] },
+        });
 
         const rename = screen.getByRole("button", { name: "Main" });
         const actions = screen.getByRole("button", { name: t("launcher.group.actions") });
@@ -124,5 +116,60 @@ describe("LibraryPage touch group targets", () => {
         expect(actions.className).toContain("w-12");
         expect(actions.querySelector("svg")?.getAttribute("class")).toContain("h-4");
         expect(actions.querySelector("svg")?.getAttribute("class")).toContain("w-4");
+    });
+});
+
+describe("LibraryPage paging", () => {
+    it("splits a group into pages and reports which page is up", () => {
+        const games = Array.from({ length: 8 }, (_, index) => makeGame(index + 1));
+        renderPage({
+            touch: false,
+            games,
+            layout: {
+                groups: [{
+                    id: "main",
+                    name: "Main",
+                    tiles: games.map(entry => ({ gameId: entry.gameId, size: "medium" as const })),
+                }],
+            },
+        });
+
+        // jsdom reports a zero-sized stage, so the page falls back to its smallest scale and the
+        // desktop page of six still splits eight games across two pages.
+        const status = screen.getByRole("status");
+        expect(status.textContent).toBe(t("launcher.pages.page", { current: 1, total: 2 }));
+    });
+
+    it("keeps the pages of two groups apart", () => {
+        const games = [makeGame(1), makeGame(2)];
+        renderPage({
+            touch: false,
+            games,
+            layout: {
+                groups: [
+                    { id: "a", name: "A", tiles: [{ gameId: "game-1", size: "medium" }] },
+                    { id: "b", name: "B", tiles: [{ gameId: "game-2", size: "medium" }] },
+                ],
+            },
+        });
+
+        expect(screen.getAllByRole("region")).toHaveLength(2);
+        expect(screen.getByRole("status").textContent).toBe(t("launcher.pages.page", { current: 1, total: 2 }));
+    });
+});
+
+describe("LibraryPage search", () => {
+    it("flattens the library to the matching tiles", () => {
+        const games = [makeGame(1), makeGame(2)];
+        renderPage({
+            touch: false,
+            games,
+            layout: { groups: [{ id: "main", name: "", tiles: games.map(entry => ({ gameId: entry.gameId, size: "medium" as const })) }] },
+        });
+
+        fireEvent.change(screen.getByLabelText(t("launcher.search.placeholder")), { target: { value: "Game 2" } });
+        expect(screen.getByText("Game 2")).toBeTruthy();
+        expect(screen.queryByText("Game 1")).toBeNull();
+        expect(screen.queryByRole("status")).toBeNull();
     });
 });

@@ -50,6 +50,9 @@ export const en = {
             clear: "Clear search",
             noMatch: "No games match “{query}”.",
         },
+        pages: {
+            page: "Page {current} of {total}",
+        },
         empty: {
             title: "No games",
             description: "Imported .nlgame packages appear here.",
@@ -60,13 +63,6 @@ export const en = {
             running: "Running",
             saveCorrupt: "Save needs recovery",
             moreActions: "More actions",
-            lastPlayed: "Last played {time}",
-            size: {
-                small: "Small",
-                medium: "Medium",
-                wide: "Wide",
-                large: "Large",
-            },
             saveCount: {
                 one: "{count} save",
                 other: "{count} saves",
@@ -87,7 +83,6 @@ export const en = {
             saves: "Save data",
             info: "Game info",
             remove: "Remove game",
-            tileSize: "Tile size",
             moveToGroup: "Move to group",
             newGroup: "New group",
         },
@@ -457,8 +452,6 @@ export const en = {
         portableNote: "Portable mode keeps data beside the application.",
         general: "General",
         themeLabel: "Theme",
-        liveTiles: "Live tiles",
-        liveTilesHelp: "Medium and larger tiles take turns showing the last played time and line.",
         on: "On",
         off: "Off",
         data: "Data",

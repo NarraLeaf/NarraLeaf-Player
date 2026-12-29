@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LibraryGame, TileSize } from "@narraleaf/player-launcher-protocol";
+import type { LibraryGame } from "@narraleaf/player-launcher-protocol";
 import { t } from "../i18n";
 import { TouchLayoutContext } from "../layout/touch";
 import { Tile } from "./Tile";
@@ -32,18 +32,16 @@ const game: LibraryGame = {
     iconUrls: {},
 };
 
-function renderTile(options: { touch: boolean; size: TileSize; saveHealth?: "ok" | "corrupt" }) {
+function renderTile(options: { touch: boolean; running?: boolean; saveHealth?: "ok" | "corrupt" }) {
     const onLaunch = vi.fn();
     const onMenu = vi.fn();
     render(
         <TouchLayoutContext.Provider value={options.touch}>
             <Tile
                 game={{ ...game, ...(options.saveHealth ? { saveHealth: options.saveHealth } : {}) }}
-                size={options.size}
-                running={false}
+                running={options.running ?? false}
                 launchLabel="Start"
                 review={undefined}
-                liveTiles={false}
                 draggable={false}
                 dragging={false}
                 dropSide={null}
@@ -57,7 +55,7 @@ function renderTile(options: { touch: boolean; size: TileSize; saveHealth?: "ok"
 
 describe("Tile menu access", () => {
     it("shows a visible 48px more-actions button on touch layouts and opens the sheet without launching", () => {
-        const { onLaunch, onMenu } = renderTile({ touch: true, size: "medium" });
+        const { onLaunch, onMenu } = renderTile({ touch: true });
         const menu = screen.getByRole("button", { name: t("launcher.tile.moreActions") });
 
         expect(menu.className).toContain("h-12");
@@ -70,15 +68,8 @@ describe("Tile menu access", () => {
         expect(onLaunch).not.toHaveBeenCalled();
     });
 
-    it("also gives touch small tiles a visible menu target", () => {
-        renderTile({ touch: true, size: "small" });
-        const menu = screen.getByRole("button", { name: t("launcher.tile.moreActions") });
-        expect(menu.className).toContain("h-12");
-        expect(menu.className).toContain("w-12");
-    });
-
     it("keeps the desktop hover-revealed 24px menu button", () => {
-        const { onMenu } = renderTile({ touch: false, size: "medium" });
+        const { onMenu } = renderTile({ touch: false });
         const menu = screen.getByRole("button", { name: t("launcher.tile.moreActions") });
 
         expect(menu.className).toContain("h-6");
@@ -91,34 +82,33 @@ describe("Tile menu access", () => {
         expect(onMenu.mock.calls[0]?.[1]).toBe(true);
     });
 
-    it("keeps desktop small tiles free of the corner button", () => {
-        renderTile({ touch: false, size: "small" });
-        expect(screen.queryByRole("button", { name: t("launcher.tile.moreActions") })).toBeNull();
-    });
-
     it("shows a corrupt save as needing recovery", () => {
-        renderTile({ touch: true, size: "medium", saveHealth: "corrupt" });
+        renderTile({ touch: true, saveHealth: "corrupt" });
         expect(screen.getByRole("status").textContent).toBe(t("launcher.tile.saveCorrupt"));
     });
 
-    it("exposes the small-tile running state to assistive technology", () => {
-        render(
-            <TouchLayoutContext.Provider value>
-                <Tile
-                    game={game}
-                    size="small"
-                    running
-                    launchLabel="Start"
-                    review={undefined}
-                    liveTiles={false}
-                    draggable={false}
-                    dragging={false}
-                    dropSide={null}
-                    onLaunch={vi.fn()}
-                    onMenu={vi.fn()}
-                />
-            </TouchLayoutContext.Provider>,
-        );
+    it("exposes the running state to assistive technology", () => {
+        renderTile({ touch: true, running: true });
         expect(screen.getByRole("status").textContent).toBe(t("launcher.tile.running"));
+    });
+});
+
+describe("Tile face", () => {
+    it("draws the name on the cover rather than beside it", () => {
+        renderTile({ touch: false });
+        const tile = screen.getByRole("button", { name: `${game.title}, Start` });
+        expect(tile.querySelector(".nl-tile-name")?.textContent).toContain(game.title);
+        expect(tile.querySelector(".nl-tile-title")?.textContent).toBe(game.title);
+    });
+
+    it("gives a game that was never played the never label", () => {
+        renderTile({ touch: false });
+        expect(screen.getByText(t("common.never"))).toBeTruthy();
+    });
+
+    it("launches on click", () => {
+        const { onLaunch } = renderTile({ touch: false });
+        fireEvent.click(screen.getByRole("button", { name: `${game.title}, Start` }));
+        expect(onLaunch).toHaveBeenCalledTimes(1);
     });
 });

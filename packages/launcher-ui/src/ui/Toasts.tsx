@@ -27,10 +27,10 @@ const ICON = {
  * two-pixel left stripe and an icon in the type colour. Bottom right, clear of the library header
  * and its import action.
  *
- * In the phone layout they are snackbars along the bottom edge, lifted over the import button
- * when it is on screen. Only visible cards start a dismissal timer.
+ * In the phone layout they are snackbars along the bottom edge. Only visible cards start a
+ * dismissal timer.
  */
-export function Toasts(props: { items: ToastItem[]; onDismiss: (id: number) => void; placement?: "corner" | "bottom" | "aboveFab" }) {
+export function Toasts(props: { items: ToastItem[]; onDismiss: (id: number) => void; placement?: "corner" | "bottom" }) {
     const placement = props.placement ?? "corner";
     const touch = placement !== "corner";
     return (
@@ -39,7 +39,7 @@ export function Toasts(props: { items: ToastItem[]; onDismiss: (id: number) => v
                 "pointer-events-none fixed z-[80] flex flex-col gap-2",
                 placement === "corner"
                     ? "bottom-4 right-4 w-96 max-w-[calc(100vw-2rem)]"
-                    : cn("inset-x-4 mx-auto max-w-xl", placement === "aboveFab" ? "bottom-[calc(6rem+var(--nl-inset-bottom))]" : "bottom-[calc(1rem+var(--nl-inset-bottom))]"),
+                    : "inset-x-4 bottom-[calc(1rem+var(--nl-inset-bottom))] mx-auto max-w-xl",
             )}
             aria-live="polite"
         >
@@ -51,7 +51,7 @@ export function Toasts(props: { items: ToastItem[]; onDismiss: (id: number) => v
 }
 
 function Toast({ item, onDismiss, placement, touch }: {
-    item: ToastItem; onDismiss: (id: number) => void; placement: "corner" | "bottom" | "aboveFab"; touch: boolean;
+    item: ToastItem; onDismiss: (id: number) => void; placement: "corner" | "bottom"; touch: boolean;
 }) {
     useEffect(() => {
         const timer = window.setTimeout(() => onDismiss(item.id), item.kind === "error" ? 7_000 : 4_500);

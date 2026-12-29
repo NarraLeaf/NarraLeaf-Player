@@ -4,7 +4,6 @@ import {
     Download,
     FastForward,
     FolderInput,
-    Grid2x2,
     History,
     Info,
     Loader2,
@@ -18,8 +17,6 @@ import {
 import {
     locateTile,
     moveTile,
-    resizeTile,
-    TILE_SIZES,
     type BoothSettings,
     type InstallReport,
     type LauncherSettings,
@@ -28,7 +25,6 @@ import {
     type LibraryLayout,
     type LaunchMode,
     type SaveListResult,
-    type TileSize,
 } from "@narraleaf/player-launcher-protocol";
 import { canContinue, continueDetail, continueRequest, importMode, listContinueRestriction, needsReview, removalNotice, reviewLabel, saveError, type SaveNotice } from "./saveStatus";
 import { getLauncher } from "./api";
@@ -454,7 +450,6 @@ export function App() {
             running={running}
             installing={installing}
             dragAndDrop={snapshot.features.dragAndDrop}
-            liveTiles={snapshot.settings.liveTiles}
             launchLabel={launchLabel}
             reviewHint={reviewHint}
             renamingGroupId={renamingGroupId}
@@ -475,7 +470,6 @@ export function App() {
         startBooth: game => void startBooth(game),
         openSaves: game => setDialog({ kind: "saves", gameId: game.gameId }),
         openInfo: game => setDialog({ kind: "info", gameId: game.gameId }),
-        resize: (game, size) => void applyLayout(resizeTile(snapshot.layout, game.gameId, size)),
         moveToGroup: (game, groupId) => {
             const group = snapshot.layout.groups.find(entry => entry.id === groupId);
             if (group) {
@@ -497,10 +491,10 @@ export function App() {
             }));
         },
     }) : null;
-    // Snackbars sit over the import button while the library shows it.
+    // Snackbars sit at the bottom edge; the library's import action lives in the app bar.
     const toastPlacement = !touch
         ? "corner"
-        : page === "library" && dialog === null && snapshot.games.length > 0 ? "aboveFab" : "bottom";
+        : "bottom";
 
     const content = (pageContent: ReactNode): ReactNode => (
         <div className="flex h-full min-h-0 flex-col">
@@ -647,7 +641,6 @@ function buildMenuEntries(
         startBooth: (game: LibraryGame) => void;
         openSaves: (game: LibraryGame) => void;
         openInfo: (game: LibraryGame) => void;
-        resize: (game: LibraryGame, size: TileSize) => void;
         moveToGroup: (game: LibraryGame, groupId: string) => void;
         moveToNewGroup: (game: LibraryGame) => void;
     },
@@ -656,7 +649,6 @@ function buildMenuEntries(
         ? t("launcher.menu.startMode")
         : t("launcher.menu.quickStartMode");
     const placement = locateTile(snapshot.layout, game.gameId);
-    const currentSize = placement?.tile.size ?? null;
     const currentGroupId = placement ? snapshot.layout.groups[placement.groupIndex]?.id ?? null : null;
     const modeLabel = game.effectiveLaunchMode === "quickStart"
         ? t("launcher.menu.quickStartMode")
@@ -720,19 +712,6 @@ function buildMenuEntries(
                     onSelect: () => void actions.setGameLaunchMode(game.gameId, "quickStart"),
                 },
             ],
-        },
-        {
-            kind: "submenu",
-            label: t("launcher.menu.tileSize"),
-            icon: <Grid2x2 className="h-4 w-4" />,
-            hint: currentSize ? t(`launcher.tile.size.${currentSize}`) : undefined,
-            disabled: currentSize === null,
-            entries: TILE_SIZES.map(size => ({
-                kind: "item" as const,
-                label: t(`launcher.tile.size.${size}`),
-                checked: currentSize === size,
-                onSelect: () => actions.resize(game, size),
-            })),
         },
         {
             kind: "submenu",

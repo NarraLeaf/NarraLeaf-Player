@@ -358,6 +358,107 @@ input[type="radio"]:focus {
     scrollbar-gutter: stable;
 }
 
+/*
+ * The library's page of tiles.
+ *
+ * A page is a fixed-ratio box scaled to the area it sits in: every length inside it is a design
+ * pixel multiplied by `--nl-unit`, which the page sets from the area it measured, so a page keeps
+ * its proportions at any window size and whatever the window has to spare becomes blank margin.
+ * The floors keep type and hairlines legible once the scale drops well below the design size,
+ * which is what a small window or a phone in a narrow window produces.
+ */
+.nl-library {
+    --nl-unit: 1px;
+    --nl-tile-w: calc(480 * var(--nl-unit));
+    --nl-tile-radius: max(8px, calc(12 * var(--nl-unit)));
+}
+
+/*
+ * Three faint washes of colour over the canvas. They give the page its depth without changing the
+ * tiles, which stay one flat colour.
+ */
+.nl-library::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(60% 50% at 18% 8%, rgb(64 168 196 / 0.1), transparent 70%),
+        radial-gradient(52% 46% at 88% 4%, rgb(196 110 156 / 0.08), transparent 70%),
+        radial-gradient(64% 56% at 70% 100%, rgb(88 96 176 / 0.09), transparent 72%);
+}
+
+/* The initial on a cover's flat fallback colour; it grows with the tile it sits on. */
+.nl-art-initial {
+    font-size: calc(var(--nl-tile-w, 9rem) * 0.2);
+}
+
+.nl-tile {
+    border-radius: var(--nl-tile-radius);
+    background: #1b1d20;
+}
+
+/* The name scrim: media, so it keeps its own dark colours in both themes, like the cover under it. */
+.nl-tile-name {
+    height: max(28px, calc(44 * var(--nl-unit)));
+    gap: calc(10 * var(--nl-unit));
+    padding: 0 calc(12 * var(--nl-unit));
+    background: rgb(0 0 0 / 0.58);
+}
+
+.nl-tile-title {
+    font-size: max(14px, calc(17 * var(--nl-unit)));
+}
+
+.nl-tile-state {
+    font-size: max(11px, calc(13 * var(--nl-unit)));
+    color: rgb(255 255 255 / 0.66);
+}
+
+.nl-tile-state-running {
+    color: rgb(109 176 148);
+}
+
+/* A notice sits clear of the name scrim rather than on top of the game's name. */
+.nl-tile-notice {
+    bottom: calc(max(28px, calc(44 * var(--nl-unit))) + 4px);
+}
+
+.nl-page-name {
+    font-size: max(15px, calc(19 * var(--nl-unit)));
+}
+
+.nl-page-meta {
+    font-size: max(12px, calc(15 * var(--nl-unit)));
+}
+
+/*
+ * The accent ring: the brand colour drawn round the tile's own edge, over the name scrim, with no
+ * scale and no shift. It is a pseudo-element so the reset above cannot take its shadow away.
+ */
+.nl-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 max(2px, calc(3 * var(--nl-unit))) rgb(var(--nl-primary));
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.nl-tile:hover::after,
+.nl-tile:active::after,
+.nl-tile:focus-visible::after {
+    opacity: 1;
+}
+
+/* Running: a success hairline along the top edge, drawn in the dark-theme value on any theme. */
+.nl-tile-running {
+    height: max(2px, calc(3 * var(--nl-unit)));
+    background: rgb(109 176 148);
+}
+
 @media (prefers-reduced-motion: reduce) {
     /* Spinners are the exception, as in Studio: a loading indicator that stops moving reads as a hang. */
     *:not(.animate-spin),
