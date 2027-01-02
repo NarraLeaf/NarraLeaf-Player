@@ -45,6 +45,8 @@ fixtures/                   共享夹具：游戏包、桌面写出的存档、�
 
 ## 开发
 
+创建 Pull Request 前，请阅读[贡献指南](CONTRIBUTING.zh-CN.md)，了解 Issue 前置评估、本地检查与兼容性要求
+
 需要 Node 22。
 
 ```sh

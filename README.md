@@ -45,6 +45,8 @@ fixtures/                   Shared packages, a desktop-written save and an end-t
 
 ## Development
 
+Before opening a pull request, read the [contribution guide](CONTRIBUTING.md) for issue approval, local checks and compatibility requirements.
+
 Node 22 is required.
 
 ```sh
